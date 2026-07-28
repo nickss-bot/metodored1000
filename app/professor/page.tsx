@@ -13,6 +13,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 
 import { FileUploadCard, UploadedFile } from '@/components/ui/file-upload-card'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
+import { Footer } from '@/components/Footer'
 import { useTheme } from 'next-themes'
 
 type Tab = 'dashboard' | 'alunos' | 'temas' | 'correcoes' | 'pagamentos' | 'aulas' | 'materiais'
@@ -246,7 +247,8 @@ export default function ProfessorDashboard() {
       if (error) throw error
 
       const vinculacoes = alunosSelecionados.map(id => ({ tema_id: temaCriado.id, aluno_id: id }))
-      await supabase.from('temas_alunos').insert(vinculacoes)
+      const { error: vinculoError } = await supabase.from('temas_alunos').insert(vinculacoes)
+      if (vinculoError) throw new Error(`Tema criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
 
       if (arquivosTemaUpload.length > 0) {
         for (const uploaded of arquivosTemaUpload) {
@@ -254,9 +256,13 @@ export default function ProfessorDashboard() {
           const fileExt = file.name.split('.').pop()
           const fileName = `${temaCriado.id}-${Math.random()}.${fileExt}`
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`temas/${fileName}`, file)
-          if (!uploadError) {
-            const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
-            await supabase.from('temas_anexos').insert([{ tema_id: temaCriado.id, arquivo_url: urlData.publicUrl }])
+          if (uploadError) {
+            throw new Error(`Tema criado, mas falhou ao enviar o anexo "${file.name}": ${uploadError.message}`)
+          }
+          const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
+          const { error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaCriado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
+          if (anexoError) {
+            throw new Error(`Tema criado, mas falhou ao salvar o anexo "${file.name}": ${anexoError.message}`)
           }
         }
       }
@@ -298,7 +304,8 @@ export default function ProfessorDashboard() {
       if (error) throw error
 
       const vinculacoes = alunosMaterialSelecionados.map(id => ({ material_id: materialCriado.id, aluno_id: id }))
-      await supabase.from('materiais_alunos').insert(vinculacoes)
+      const { error: vinculoError } = await supabase.from('materiais_alunos').insert(vinculacoes)
+      if (vinculoError) throw new Error(`Material criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
 
       setMateriais([materialCriado, ...materiais])
       setNovoMaterial({ titulo: '', descricao: '' })
@@ -428,12 +435,39 @@ export default function ProfessorDashboard() {
     }
   }
 
+  const handleDeletarMaterial = async (materialId: string) => {
+    if (!confirm('Tem certeza de que deseja excluir este material? Esta ação não poderá ser desfeita.')) return
+    try {
+      // Remove primeiro os vínculos com os alunos, para não deixar resíduo
+      // nem esbarrar em restrição de chave estrangeira.
+      await supabase.from('materiais_alunos').delete().eq('material_id', materialId)
+
+      const { data: deletado, error } = await supabase.from('materiais').delete().eq('id', materialId).select()
+      if (error) throw error
+
+      if (!deletado || deletado.length === 0) {
+        throw new Error('O material não foi removido do banco de dados. Verifique as permissões (RLS) de DELETE na tabela "materiais" no Supabase.')
+      }
+
+      setMateriais(prev => prev.filter((m) => m.id !== materialId))
+    } catch (err: any) {
+      alert(`Erro ao excluir material: ${err.message}`)
+    }
+  }
+
   const handleDeletarAula = async (aulaId: string) => {
     if (!confirm("Tem certeza que deseja apagar este registro de aula?")) return
 
     try {
-      const { error } = await supabase.from('aulas').delete().eq('id', aulaId)
+      await supabase.from('aulas_anexos').delete().eq('aula_id', aulaId)
+
+      const { data: deletado, error } = await supabase.from('aulas').delete().eq('id', aulaId).select()
       if (error) throw error
+
+      if (!deletado || deletado.length === 0) {
+        throw new Error('O registro de aula não foi removido do banco de dados. Verifique as permissões (RLS) de DELETE na tabela "aulas" no Supabase.')
+      }
+
       setAulas(prev => prev.filter(aula => aula.id !== aulaId))
     } catch (err: any) {
       alert(`Erro ao apagar aula: ${err.message}`)
@@ -456,10 +490,19 @@ export default function ProfessorDashboard() {
       await supabase.from('aulas').delete().eq('aluno_id', alunoId)
       await supabase.from('materiais_alunos').delete().eq('aluno_id', alunoId)
       await supabase.from('temas_alunos').delete().eq('aluno_id', alunoId)
-      await supabase.from('professor_aluno').delete().eq('aluno_id', alunoId)
 
-      const { error } = await supabase.from('users').delete().eq('id', alunoId)
+      // Apaga o usuário ENQUANTO o vínculo com o professor ainda existe,
+      // para que a política de RLS consiga validar que esse aluno é
+      // realmente do professor logado antes de autorizar a exclusão.
+      const { data: usuarioDeletado, error } = await supabase.from('users').delete().eq('id', alunoId).select()
       if (error) throw error
+      if (!usuarioDeletado || usuarioDeletado.length === 0) {
+        throw new Error('O cadastro do aluno não foi removido da tabela "users". Verifique as permissões (RLS) de DELETE nessa tabela no Supabase.')
+      }
+
+      // Só então remove o vínculo (pode já ter sido removido em cascata
+      // pela exclusão acima, dependendo da constraint; isso é seguro).
+      await supabase.from('professor_aluno').delete().eq('aluno_id', alunoId)
 
       setAlunos(prev => prev.filter(a => a.id !== alunoId))
       setTodasRedacoes(prev => prev.filter(r => r.aluno_id !== alunoId))
@@ -474,9 +517,30 @@ export default function ProfessorDashboard() {
   const handleDeletarTema = async (temaId: string) => {
     if (!confirm('Tem certeza de que deseja excluir este registro? Esta ação não poderá ser desfeita.')) return
     try {
-      const { error } = await supabase.from('temas').delete().eq('id', temaId)
+      // Apaga primeiro tudo que depende do tema, para não deixar
+      // resíduo nem esbarrar em restrição de chave estrangeira.
+      const { data: redacoesDoTema } = await supabase.from('redacoes').select('id').eq('tema_id', temaId)
+      const redacaoIds = (redacoesDoTema || []).map((r) => r.id)
+      if (redacaoIds.length > 0) {
+        await supabase.from('correcoes').delete().in('redacao_id', redacaoIds)
+        await supabase.from('redacoes').delete().in('id', redacaoIds)
+      }
+
+      await supabase.from('temas_anexos').delete().eq('tema_id', temaId)
+      await supabase.from('temas_alunos').delete().eq('tema_id', temaId)
+
+      const { data: deletado, error } = await supabase.from('temas').delete().eq('id', temaId).select()
       if (error) throw error
+
+      // Se nenhuma linha voltou, o banco não apagou nada (RLS bloqueando,
+      // por exemplo) — nesse caso avisamos em vez de fingir que deu certo.
+      if (!deletado || deletado.length === 0) {
+        throw new Error('O registro não foi removido do banco de dados. Verifique as permissões (RLS) da tabela "temas" no Supabase.')
+      }
+
       setTemas(prev => prev.filter(t => t.id !== temaId))
+      setTodasRedacoes(prev => prev.filter(r => r.tema_id !== temaId))
+      setRedacoesPendentes(prev => prev.filter(r => r.tema_id !== temaId))
     } catch (err: any) {
       alert(`Erro ao excluir tema: ${err.message}`)
     }
@@ -561,8 +625,12 @@ export default function ProfessorDashboard() {
     return Object.entries(contagem).map(([status, total]) => ({ status, total, label: STATUS_LABELS[status] || status, color: STATUS_COLORS[status] || '#9ca3af' }))
   })()
 
-  const proximosPrazos = temas.filter((t) => new Date(t.prazo) >= new Date(new Date().toDateString())).sort((a, b) => new Date(a.prazo).getTime() - new Date(b.prazo).getTime()).slice(0, 3).map((t) => {
-      const dias = Math.ceil((new Date(t.prazo).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
+  // O prazo é salvo só como data (sem horário), então o JS o interpreta como
+  // meia-noite em UTC. Comparamos com "hoje" no mesmo referencial (UTC), para
+  // não haver diferença de um dia dependendo do fuso horário do navegador.
+  const hojeUTC = new Date(new Date().toISOString().slice(0, 10))
+  const proximosPrazos = temas.filter((t) => new Date(t.prazo) >= hojeUTC).sort((a, b) => new Date(a.prazo).getTime() - new Date(b.prazo).getTime()).slice(0, 3).map((t) => {
+      const dias = Math.round((new Date(t.prazo).getTime() - hojeUTC.getTime()) / (1000 * 60 * 60 * 24))
       return { ...t, diasRestantes: dias }
     })
 
@@ -753,7 +821,7 @@ export default function ProfessorDashboard() {
                       {proximosPrazos.map((tema) => (
                         <div key={tema.id} className="flex items-start gap-3">
                           <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/50 flex items-center justify-center flex-shrink-0"><Calendar className="w-4 h-4 text-blue-700 dark:text-blue-400" /></div>
-                          <div className="flex-1 min-w-0"><p className="text-sm font-medium text-black dark:text-white truncate">{tema.titulo}</p><p className="text-xs text-gray-400 dark:text-gray-500">Entrega até {new Date(tema.prazo).toLocaleDateString('pt-BR')}</p></div>
+                          <div className="flex-1 min-w-0"><p className="text-sm font-medium text-black dark:text-white truncate">{tema.titulo}</p><p className="text-xs text-gray-400 dark:text-gray-500">Entrega até {new Date(tema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</p></div>
                           <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap">{tema.diasRestantes} {tema.diasRestantes === 1 ? 'dia' : 'dias'}</span>
                         </div>
                       ))}
@@ -948,8 +1016,11 @@ export default function ProfessorDashboard() {
               {loadingMateriais ? <p className="text-gray-500 dark:text-gray-400">Carregando materiais...</p> : materiais.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhum material cadastrado ainda.</p> : (
                 <div className="space-y-3">
                   {materiais.map((mat) => (
-                    <div key={mat.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
-                      <h3 className="font-semibold text-black dark:text-white">{mat.titulo}</h3>
+                    <div key={mat.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative">
+                      <button onClick={() => handleDeletarMaterial(mat.id)} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Excluir material">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                      <h3 className="font-semibold text-black dark:text-white pr-8">{mat.titulo}</h3>
                       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{mat.descricao}</p>
                       {mat.arquivo_url && (
                         <a href={mat.arquivo_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
@@ -1006,7 +1077,7 @@ export default function ProfessorDashboard() {
                       <div className="flex items-start justify-between">
                         <h3 className="font-semibold text-black dark:text-white">{tema.titulo}</h3>
                         <div className="flex items-center gap-2 ml-2">
-                          <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR')}</span>
+                          <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span>
                           <button onClick={() => handleDeletarTema(tema.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1" title="Excluir tema">
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1073,6 +1144,8 @@ export default function ProfessorDashboard() {
           )}
 
         </main>
+
+        <Footer />
       </div>
     </div>
   )

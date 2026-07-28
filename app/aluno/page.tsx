@@ -13,9 +13,11 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 // IMPORTANDO O COMPONENTE NOVO
 import { FileUploadCard, UploadedFile } from '@/components/ui/file-upload-card'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
+import { Footer } from '@/components/Footer'
 import { useTheme } from 'next-themes'
 
 interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string }
+interface TemaAnexo { id: string; tema_id: string; url: string; nome_arquivo?: string; tipo?: string }
 interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string }
 interface Correcao { redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_total: number; feedback_c1: string; feedback_c2: string; feedback_c3: string; feedback_c4: string; feedback_c5: string }
 
@@ -31,6 +33,7 @@ export default function AlunoDashboard() {
   const [userId, setUserId] = useState('')
   const [userName, setUserName] = useState('')
   const [temas, setTemas] = useState<Tema[]>([])
+  const [temaAnexos, setTemaAnexos] = useState<TemaAnexo[]>([])
   const [redacoes, setRedacoes] = useState<Redacao[]>([])
   const [correcoes, setCorrecoes] = useState<Correcao[]>([])
   const [loadingTemas, setLoadingTemas] = useState(true)
@@ -103,10 +106,17 @@ export default function AlunoDashboard() {
 
     const fetchTemas = async (alunoId: string) => {
       setLoadingTemas(true)
-      const { data: vinculo } = await supabase.from('professor_aluno').select('professor_id').eq('aluno_id', alunoId).single()
-      if (vinculo) {
-        const { data, error } = await supabase.from('temas').select('*').eq('professor_id', vinculo.professor_id).order('created_at', { ascending: false })
+      const { data: vinculos, error: vinculosError } = await supabase.from('temas_alunos').select('tema_id').eq('aluno_id', alunoId)
+      if (!vinculosError && vinculos && vinculos.length > 0) {
+        const temaIds = vinculos.map((v) => v.tema_id)
+        const { data, error } = await supabase.from('temas').select('*').in('id', temaIds).order('created_at', { ascending: false })
         if (!error && data) setTemas(data)
+
+        const { data: anexos, error: anexosError } = await supabase.from('temas_anexos').select('*').in('tema_id', temaIds)
+        if (!anexosError && anexos) setTemaAnexos(anexos)
+      } else {
+        setTemas([])
+        setTemaAnexos([])
       }
       setLoadingTemas(false)
     }
@@ -130,6 +140,7 @@ export default function AlunoDashboard() {
   const getRedacaoPorTema = (temaId: string) => redacoes.find((r) => r.tema_id === temaId)
   const getCorrecaoPorRedacao = (redacaoId: string) => correcoes.find((c) => c.redacao_id === redacaoId)
   const getTemaPorId = (temaId: string) => temas.find((t) => t.id === temaId)
+  const getAnexosPorTema = (temaId: string) => temaAnexos.filter((a) => a.tema_id === temaId)
 
   const resetForm = () => {
     setTemaSelecionado(null)
@@ -416,7 +427,7 @@ export default function AlunoDashboard() {
                   <h3 className="font-bold text-black dark:text-white mb-3">Próximo tema</h3>
                   {proximoTema ? (
                     <div className="flex items-center justify-between">
-                      <div><p className="font-medium text-black dark:text-white text-sm">{proximoTema.titulo}</p><p className="text-xs text-gray-400 dark:text-gray-500">Disponível até {new Date(proximoTema.prazo).toLocaleDateString('pt-BR')}</p></div>
+                      <div><p className="font-medium text-black dark:text-white text-sm">{proximoTema.titulo}</p><p className="text-xs text-gray-400 dark:text-gray-500">Disponível até {new Date(proximoTema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</p></div>
                       <button onClick={() => setTemaSelecionado(proximoTema)} className="bg-black dark:bg-white text-white dark:text-black px-4 py-2 rounded-lg text-xs font-semibold hover:bg-black/90 dark:hover:bg-gray-200 transition-all">Enviar redação</button>
                     </div>
                   ) : <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum tema pendente. Você está em dia! 🎉</p>}
@@ -436,10 +447,26 @@ export default function AlunoDashboard() {
                     const enviado = jaEnviouRedacao(tema.id)
                     const redacaoDoTema = getRedacaoPorTema(tema.id)
                     const correcao = redacaoDoTema ? getCorrecaoPorRedacao(redacaoDoTema.id) : undefined
+                    const anexosDoTema = getAnexosPorTema(tema.id)
                     return (
                       <div key={tema.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
-                        <div className="flex items-start justify-between"><h3 className="font-semibold text-black dark:text-white">{tema.titulo}</h3><span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR')}</span></div>
+                        <div className="flex items-start justify-between"><h3 className="font-semibold text-black dark:text-white">{tema.titulo}</h3><span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span></div>
                         <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{tema.descricao}</p>
+                        {anexosDoTema.length > 0 && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {anexosDoTema.map((anexo) => (
+                              anexo.url.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
+                                <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer">
+                                  <img src={anexo.url} alt="Anexo do tema" className="h-20 w-20 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
+                                </a>
+                              ) : (
+                                <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                                  <FileText className="w-4 h-4" />Ver anexo
+                                </a>
+                              )
+                            ))}
+                          </div>
+                        )}
                         {enviado ? (
                           correcao ? (
                             <button onClick={() => setCorrecaoVisualizada(correcao)} className="mt-3 flex items-center gap-2 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline"><FileText className="w-4 h-4" />Corrigida — Nota: {correcao.nota_total}/1000 (ver detalhes)</button>
@@ -536,6 +563,8 @@ export default function AlunoDashboard() {
             </div>
           )}
         </main>
+
+        <Footer />
       </div>
 
       {correcaoVisualizada && (
@@ -564,6 +593,22 @@ export default function AlunoDashboard() {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <h3 className="font-bold text-black dark:text-white mb-1">{temaSelecionado.titulo}</h3>
             <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{temaSelecionado.descricao}</p>
+
+            {getAnexosPorTema(temaSelecionado.id).length > 0 && (
+              <div className="mb-4 flex flex-wrap gap-2">
+                {getAnexosPorTema(temaSelecionado.id).map((anexo) => (
+                  anexo.url.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
+                    <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer">
+                      <img src={anexo.url} alt="Anexo do tema" className="h-24 w-24 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
+                    </a>
+                  ) : (
+                    <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                      <FileText className="w-4 h-4" />Ver anexo
+                    </a>
+                  )
+                ))}
+              </div>
+            )}
 
             <div className="flex gap-2 mb-4">
               <button type="button" onClick={() => { setModoEnvio('texto'); setArquivosUpload([]) }} className={`flex-1 flex flex-col items-center gap-1 py-3 rounded-lg text-xs font-semibold border-2 transition-all ${modoEnvio === 'texto' ? 'border-blue-700 dark:border-blue-500 text-black dark:text-white bg-blue-50 dark:bg-blue-950/40' : 'border-gray-200 dark:border-zinc-700 text-gray-400 dark:text-gray-500'}`}><Type className="w-5 h-5" />Texto</button>
