@@ -67,6 +67,7 @@ export default function ProfessorDashboard() {
   const [showAulaForm, setShowAulaForm] = useState(false)
   const [novaAula, setNovaAula] = useState({ aluno_id: '', data_aula: '', horario: '', assunto: '', observacoes: '' })
   const [salvandoAula, setSalvandoAula] = useState(false)
+  const [aulaSelecionada, setAulaSelecionada] = useState<any>(null)
 
   // ESTADOS DE MATERIAIS
   const [materiais, setMateriais] = useState<any[]>([])
@@ -114,7 +115,7 @@ export default function ProfessorDashboard() {
 
     const fetchMateriais = async (profId: string) => {
       setLoadingMateriais(true)
-      const { data } = await supabase.from('materiais').select('*').eq('professor_id', profId).order('created_at', { ascending: false })
+      const { data } = await supabase.from('materiais').select('*, materiais_alunos(aluno_id)').eq('professor_id', profId).order('created_at', { ascending: false })
       if (data) setMateriais(data)
       setLoadingMateriais(false)
     }
@@ -174,7 +175,8 @@ export default function ProfessorDashboard() {
 
     const fetchAulas = async (profId: string) => {
       setLoadingAulas(true)
-      const { data, error } = await supabase.from('aulas').select('*, users!aulas_aluno_id_fkey(name)').eq('professor_id', profId).order('data', { ascending: false })
+      const { data, error } = await supabase.from('aulas').select('*, users!aulas_aluno_id_fkey(name), aulas_anexos(*)').eq('professor_id', profId).order('data', { ascending: false })
+      if (error) console.error('Erro ao buscar aulas:', error)
       if (!error && data) setAulas(data)
       setLoadingAulas(false)
     }
@@ -307,7 +309,7 @@ export default function ProfessorDashboard() {
       const { error: vinculoError } = await supabase.from('materiais_alunos').insert(vinculacoes)
       if (vinculoError) throw new Error(`Material criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
 
-      setMateriais([materialCriado, ...materiais])
+      setMateriais([{ ...materialCriado, materiais_alunos: alunosMaterialSelecionados.map(id => ({ aluno_id: id })) }, ...materiais])
       setNovoMaterial({ titulo: '', descricao: '' })
       setAlunosMaterialSelecionados([])
       setArquivosMaterialUpload([])
@@ -405,24 +407,36 @@ export default function ProfessorDashboard() {
       }
 
       if (arquivosAulaUpload.length > 0) {
+        const falhasAnexo: string[] = []
         for (const uploaded of arquivosAulaUpload) {
           const file = uploaded.file;
           const fileExt = file.name.split('.').pop()
           const fileName = `${aulaCriada.id}-${Math.random()}.${fileExt}`
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`aulas/${fileName}`, file)
-          if (!uploadError) {
-            const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`aulas/${fileName}`)
-            await supabase.from('aulas_anexos').insert([{ aula_id: aulaCriada.id, arquivo_url: urlData.publicUrl }])
+          if (uploadError) {
+            console.error('Erro ao enviar anexo da aula (storage):', uploadError)
+            falhasAnexo.push(`"${file.name}" — falha no envio: ${uploadError.message}`)
+            continue
           }
+          const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`aulas/${fileName}`)
+          const { error: anexoError } = await supabase.from('aulas_anexos').insert([{ aula_id: aulaCriada.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
+          if (anexoError) {
+            console.error('Erro ao salvar anexo da aula (aulas_anexos):', anexoError)
+            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${anexoError.message}`)
+          }
+        }
+        if (falhasAnexo.length > 0) {
+          alert(`⚠️ A aula foi registrada, mas houve problema ao salvar ${falhasAnexo.length === 1 ? 'este anexo' : 'estes anexos'}:\n\n${falhasAnexo.join('\n')}\n\nVerifique as políticas de RLS da tabela "aulas_anexos" e do bucket "redacoes" no Supabase.`)
         }
       }
 
-      const { data: aulasAtualizadas } = await supabase
+      const { data: aulasAtualizadas, error: erroRefetch } = await supabase
         .from('aulas')
-        .select('*, users!aulas_aluno_id_fkey(name)')
+        .select('*, users!aulas_aluno_id_fkey(name), aulas_anexos(*)')
         .eq('professor_id', professorId)
         .order('data', { ascending: false })
 
+      if (erroRefetch) console.error('Erro ao recarregar aulas:', erroRefetch)
       if (aulasAtualizadas) setAulas(aulasAtualizadas)
 
       setShowAulaForm(false)
@@ -964,14 +978,68 @@ export default function ProfessorDashboard() {
               {loadingAulas ? <p className="text-gray-500 dark:text-gray-400">Carregando aulas...</p> : aulas.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhuma aula registrada ainda.</p> : (
                 <div className="space-y-3">
                   {aulas.map((aula) => (
-                    <div key={aula.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative">
-                      <button onClick={() => handleDeletarAula(aula.id)} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Apagar aula"><Trash2 className="w-4 h-4" /></button>
+                    <div key={aula.id} onClick={() => setAulaSelecionada(aula)} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
+                      <button onClick={(e) => { e.stopPropagation(); handleDeletarAula(aula.id) }} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Apagar aula"><Trash2 className="w-4 h-4" /></button>
                       <h3 className="font-semibold text-black dark:text-white flex items-center gap-2 pr-8"><MonitorPlay className="w-4 h-4 text-blue-600 dark:text-blue-400"/> {aula.assunto}</h3>
                       <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">Aluno: <span className="font-medium text-black dark:text-white">{aula.users?.name}</span></p>
-                      <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2"><span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {aula.data ? new Date(aula.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Data não informada'}</span><span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {aula.horario}</span></div>
+                      <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2"><span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {aula.data ? new Date(aula.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Data não informada'}</span><span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {aula.horario}</span>{aula.aulas_anexos && aula.aulas_anexos.length > 0 && <span className="flex items-center gap-1"><FileText className="w-3 h-3" /> {aula.aulas_anexos.length} anexo{aula.aulas_anexos.length > 1 ? 's' : ''}</span>}</div>
                       {aula.observacoes && <div className="mt-3 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 italic border-l-4 border-blue-500">"{aula.observacoes}"</div>}
+                      <p className="text-xs text-blue-600 dark:text-blue-400 font-medium mt-3">Clique para ver detalhes →</p>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {aulaSelecionada && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => setAulaSelecionada(null)}>
+                  <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-start justify-between mb-1">
+                      <h3 className="font-bold text-black dark:text-white flex items-center gap-2 pr-4"><MonitorPlay className="w-5 h-5 text-blue-600 dark:text-blue-400" /> {aulaSelecionada.assunto}</h3>
+                      <button onClick={() => setAulaSelecionada(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">Aluno: <span className="font-medium text-black dark:text-white">{aulaSelecionada.users?.name}</span></p>
+                    <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
+                      <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {aulaSelecionada.data ? new Date(aulaSelecionada.data).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Data não informada'}</span>
+                      <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {aulaSelecionada.horario}</span>
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Observações</h4>
+                      {aulaSelecionada.observacoes ? (
+                        <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 italic border-l-4 border-blue-500">"{aulaSelecionada.observacoes}"</div>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhuma observação registrada para esta aula.</p>
+                      )}
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Materiais Anexados</h4>
+                      {aulaSelecionada.aulas_anexos && aulaSelecionada.aulas_anexos.length > 0 ? (
+                        <div className="space-y-2">
+                          {aulaSelecionada.aulas_anexos.map((anexo: any, idx: number) => {
+                            const isImagem = anexo.tipo?.startsWith('image/') || anexo.url?.match(/\.(jpg|jpeg|png|webp|gif)$/i)
+                            const nomeArquivo = anexo.nome_arquivo || `Anexo ${idx + 1}`
+                            return isImagem ? (
+                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="block">
+                                <img src={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2" />
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{nomeArquivo}</p>
+                              </a>
+                            ) : (
+                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                                📄 {nomeArquivo} — Visualizar / Baixar
+                              </a>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum material foi anexado a esta aula.</p>
+                      )}
+                    </div>
+
+                    <div className="flex gap-3 mt-6">
+                      <button onClick={() => setAulaSelecionada(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1022,6 +1090,19 @@ export default function ProfessorDashboard() {
                       </button>
                       <h3 className="font-semibold text-black dark:text-white pr-8">{mat.titulo}</h3>
                       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{mat.descricao}</p>
+                      <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
+                        Aluno{mat.materiais_alunos && mat.materiais_alunos.length > 1 ? 's' : ''}: <span className="font-medium text-black dark:text-white">
+                          {mat.materiais_alunos && mat.materiais_alunos.length > 0
+                            ? mat.materiais_alunos.map((v: any) => alunos.find(a => a.id === v.aluno_id)?.name).filter(Boolean).join(', ') || 'Não informado'
+                            : 'Não informado'}
+                        </span>
+                      </p>
+                      {mat.created_at && (
+                        <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
+                          <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(mat.created_at).toLocaleDateString('pt-BR')}</span>
+                          <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(mat.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                      )}
                       {mat.arquivo_url && (
                         <a href={mat.arquivo_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                           📄 Baixar/Visualizar Arquivo Anexado
