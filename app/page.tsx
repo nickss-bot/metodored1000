@@ -4,20 +4,21 @@ import Link from "next/link";
 
 export default function Home() {
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 font-sans">
+    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 font-sans px-4">
       
       {/* Texto de Boas-vindas */}
-      <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2">
+      <h2 className="text-3xl sm:text-4xl font-bold text-gray-900 mb-6">
         Bem-vindo ao
       </h2>
 
-      {/* Animação Exata do Claude (HandWrittenTitle) */}
-      <div className="relative w-full max-w-2xl mx-auto pt-4 pb-10 px-4 flex flex-col items-center min-h-[140px]">
-        {/* SVG Background Animation */}
-        <div className="absolute inset-0 flex items-center justify-center">
+      {/* Container super justo para manter a animação e o texto SEMPRE colados */}
+      <div className="relative inline-flex items-center justify-center mb-12">
+        
+        {/* SVG Background Animation - Centralizado milimetricamente */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[140%] sm:w-[130%] flex items-center justify-center pointer-events-none">
           <svg
             viewBox="0 60 1200 480"
-            className="w-full max-w-[240px] sm:max-w-sm h-auto opacity-60"
+            className="w-full h-auto opacity-60"
           >
             <path
               d="M 950 90 
@@ -36,19 +37,18 @@ export default function Home() {
           </svg>
         </div>
 
-        {/* Texto Red1000 com a formatação original */}
-        <div className="relative z-20 flex flex-col items-center justify-center text-center">
-          <h1 className="text-5xl sm:text-6xl md:text-7xl font-bold tracking-tighter fade-title">
-            <span className="text-black">Red</span>
-            <span className="text-blue-700">1000</span>
-          </h1>
-        </div>
+        {/* Texto Red1000 */}
+        <h1 className="relative z-20 text-6xl sm:text-7xl font-bold tracking-tighter fade-title">
+          <span className="text-black">Red</span>
+          <span className="text-blue-700">1000</span>
+        </h1>
+        
       </div>
       
       {/* Botão Iniciar (Leva para o Cadastro) */}
       <Link 
         href="/cadastro" 
-        className="mt-4 px-10 py-4 bg-red-500 text-white rounded-lg font-bold text-xl hover:bg-red-600 transition-all duration-300 shadow-lg hover:shadow-red-500/30 hover:-translate-y-1"
+        className="px-12 py-4 bg-red-500 text-white rounded-lg font-bold text-xl hover:bg-red-600 transition-all duration-300 shadow-lg hover:shadow-red-500/30 hover:-translate-y-1 z-30"
       >
         Iniciar
       </Link>
