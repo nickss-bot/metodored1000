@@ -2,18 +2,27 @@ import Link from "next/link";
 
 export default function Home() {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', fontFamily: 'sans-serif', backgroundColor: '#f9fafb' }}>
-      <h1 style={{ fontSize: '2.5rem', marginBottom: '1rem', color: '#111827' }}>Bem-vindo ao Red1000</h1>
-      <p style={{ fontSize: '1.2rem', marginBottom: '2rem', color: '#4b5563' }}>Selecione o seu portal de acesso:</p>
+    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 font-sans">
       
-      <div style={{ display: 'flex', gap: '15px' }}>
-        <Link href="/aluno" style={{ padding: '12px 24px', backgroundColor: '#ef4444', color: 'white', textDecoration: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
-          Portal do Aluno
-        </Link>
-        <Link href="/professor" style={{ padding: '12px 24px', backgroundColor: '#1f2937', color: 'white', textDecoration: 'none', borderRadius: '8px', fontWeight: 'bold' }}>
-          Portal do Professor
-        </Link>
+      {/* Container da Logo com Animação */}
+      <div className="relative mb-10 flex items-center justify-center">
+        {/* Efeito de brilho animado em volta */}
+        <div className="absolute inset-0 rounded-full blur-2xl bg-blue-500/40 animate-pulse"></div>
+        
+        {/* Texto do Logo */}
+        <h1 className="relative text-5xl md:text-6xl font-extrabold text-gray-900 z-10 tracking-tight">
+          Red<span className="text-blue-500">1000</span>
+        </h1>
       </div>
+      
+      {/* Botão Iniciar */}
+      <Link 
+        href="/cadastro" 
+        className="relative px-10 py-4 bg-red-500 text-white rounded-lg font-bold text-xl hover:bg-red-600 transition-all duration-300 shadow-lg hover:shadow-red-500/30 hover:-translate-y-1"
+      >
+        Iniciar
+      </Link>
+      
     </div>
   );
 }
