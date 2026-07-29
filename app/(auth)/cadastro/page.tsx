@@ -47,35 +47,17 @@ export default function Cadastro() {
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: formData.email,
         password: formData.password,
+        options: {
+          data: {
+            nome: formData.name
+          }
+        }
       })
 
       if (authError) throw authError
       if (!authData.user) throw new Error('Erro ao criar usuário')
 
-      const { error: dbError } = await supabase.from('users').insert([
-        {
-          id: authData.user.id,
-          name: formData.name,
-          email: formData.email,
-          password_hash: 'gerenciado_pelo_supabase_auth',
-          role: 'aluno',
-        },
-      ])
-
-      if (dbError) throw dbError
-
-      const PROFESSOR_ID = 'cd5504d7-9518-4c69-a3ed-c0eb0574fd65'
-
-      const { error: linkError } = await supabase.from('professor_aluno').insert([
-        {
-          professor_id: PROFESSOR_ID,
-          aluno_id: authData.user.id,
-        },
-      ])
-
-      if (linkError) throw linkError
-
-      alert('Cadastro realizado com sucesso!')
+      alert('Cadastro realizado com sucesso! Verifique seu e-mail.')
       router.push('/login')
     } catch (err: any) {
       setError(err.message)
