@@ -45,6 +45,7 @@ export default function ProfessorDashboard() {
   
   const [arquivosTemaUpload, setArquivosTemaUpload] = useState<UploadedFile[]>([])
   const [arquivosAulaUpload, setArquivosAulaUpload] = useState<UploadedFile[]>([])
+  const [arquivosCorrecaoUpload, setArquivosCorrecaoUpload] = useState<UploadedFile[]>([])
   
   const [criandoTema, setCriandoTema] = useState(false)
   const [erroTema, setErroTema] = useState('')
@@ -68,6 +69,8 @@ export default function ProfessorDashboard() {
   const [novaAula, setNovaAula] = useState({ aluno_id: '', data_aula: '', horario: '', assunto: '', observacoes: '' })
   const [salvandoAula, setSalvandoAula] = useState(false)
   const [aulaSelecionada, setAulaSelecionada] = useState<any>(null)
+  const [temaSelecionado, setTemaSelecionado] = useState<any>(null)
+  const [materialSelecionado, setMaterialSelecionado] = useState<any>(null)
 
   // ESTADOS DE MATERIAIS
   const [materiais, setMateriais] = useState<any[]>([])
@@ -130,7 +133,7 @@ export default function ProfessorDashboard() {
           setTodasRedacoes(redacoesData as any)
           const redacaoIds = redacoesData.map((r) => r.id)
           if (redacaoIds.length > 0) {
-            const { data: correcoesData } = await supabase.from('correcoes').select('*').in('redacao_id', redacaoIds)
+            const { data: correcoesData } = await supabase.from('correcoes').select('*, correcoes_anexos(*)').in('redacao_id', redacaoIds)
             if (correcoesData) setTodasCorrecoes(correcoesData)
           }
         }
@@ -151,7 +154,7 @@ export default function ProfessorDashboard() {
 
     const fetchTemas = async (profId: string) => {
       setLoadingTemas(true)
-      const { data, error } = await supabase.from('temas').select('*').eq('professor_id', profId).order('created_at', { ascending: false })
+      const { data, error } = await supabase.from('temas').select('*, temas_alunos(aluno_id), temas_anexos(*)').eq('professor_id', profId).order('created_at', { ascending: false })
       if (!error && data) setTemas(data)
       setLoadingTemas(false)
     }
@@ -203,6 +206,12 @@ export default function ProfessorDashboard() {
     setArquivosMaterialUpload((prev) => [...prev, ...newUploads])
   }
   const handleArquivosMaterialRemove = (id: string) => setArquivosMaterialUpload(prev => prev.filter(f => f.id !== id))
+
+  const handleArquivosCorrecaoChange = (newFiles: File[]) => {
+    const newUploads = newFiles.map((file) => ({ id: `${file.name}-${Date.now()}`, file, progress: 100, status: "completed" as const }))
+    setArquivosCorrecaoUpload((prev) => [...prev, ...newUploads])
+  }
+  const handleArquivosCorrecaoRemove = (id: string) => setArquivosCorrecaoUpload(prev => prev.filter(f => f.id !== id))
   // ---------------------------------------
 
   const handleCorrigir = async (e: React.FormEvent) => {
@@ -215,8 +224,32 @@ export default function ProfessorDashboard() {
     setCorrigindo(true)
     try {
       const notaTotal = c1 + c2 + c3 + c4 + c5
-      const { error: correcaoError } = await supabase.from('correcoes').insert([{ redacao_id: redacaoSelecionada.id, nota_c1: c1, nota_c2: c2, nota_c3: c3, nota_c4: c4, nota_c5: c5, nota_total: notaTotal, feedback_c1: notas.feedbackC1, feedback_c2: notas.feedbackC2, feedback_c3: notas.feedbackC3, feedback_c4: notas.feedbackC4, feedback_c5: notas.feedbackC5 }])
+      const { data: correcaoCriada, error: correcaoError } = await supabase.from('correcoes').insert([{ redacao_id: redacaoSelecionada.id, nota_c1: c1, nota_c2: c2, nota_c3: c3, nota_c4: c4, nota_c5: c5, nota_total: notaTotal, feedback_c1: notas.feedbackC1, feedback_c2: notas.feedbackC2, feedback_c3: notas.feedbackC3, feedback_c4: notas.feedbackC4, feedback_c5: notas.feedbackC5 }]).select().single()
       if (correcaoError) throw correcaoError
+
+      if (arquivosCorrecaoUpload.length > 0) {
+        const falhasAnexo: string[] = []
+        for (const uploaded of arquivosCorrecaoUpload) {
+          const file = uploaded.file
+          const fileExt = file.name.split('.').pop()
+          const fileName = `${correcaoCriada.id}-${Math.random()}.${fileExt}`
+          const { error: uploadError } = await supabase.storage.from('redacoes').upload(`correcoes/${fileName}`, file)
+          if (uploadError) {
+            console.error('Erro ao enviar anexo da correção (storage):', uploadError)
+            falhasAnexo.push(`"${file.name}" — falha no envio: ${uploadError.message}`)
+            continue
+          }
+          const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`correcoes/${fileName}`)
+          const { error: anexoError } = await supabase.from('correcoes_anexos').insert([{ correcao_id: correcaoCriada.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
+          if (anexoError) {
+            console.error('Erro ao salvar anexo da correção (correcoes_anexos):', anexoError)
+            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${anexoError.message}`)
+          }
+        }
+        if (falhasAnexo.length > 0) {
+          alert(`⚠️ A correção foi salva, mas houve problema ao salvar ${falhasAnexo.length === 1 ? 'este anexo' : 'estes anexos'}:\n\n${falhasAnexo.join('\n')}\n\nVerifique as políticas de RLS da tabela "correcoes_anexos" e do bucket "redacoes" no Supabase.`)
+        }
+      }
 
       const { error: statusError } = await supabase.from('redacoes').update({ status: 'corrigida' }).eq('id', redacaoSelecionada.id)
       if (statusError) throw statusError
@@ -235,6 +268,7 @@ export default function ProfessorDashboard() {
       setRedacoesPendentes(redacoesPendentes.filter((r) => r.id !== redacaoSelecionada.id))
       setRedacaoSelecionada(null)
       setNotas({ c1: '', c2: '', c3: '', c4: '', c5: '', feedbackC1: '', feedbackC2: '', feedbackC3: '', feedbackC4: '', feedbackC5: '' })
+      setArquivosCorrecaoUpload([])
     } catch (err: any) { setErroCorrecao(err.message) } finally { setCorrigindo(false) }
   }
 
@@ -252,6 +286,7 @@ export default function ProfessorDashboard() {
       const { error: vinculoError } = await supabase.from('temas_alunos').insert(vinculacoes)
       if (vinculoError) throw new Error(`Tema criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
 
+      const anexosCriados: any[] = []
       if (arquivosTemaUpload.length > 0) {
         for (const uploaded of arquivosTemaUpload) {
           const file = uploaded.file;
@@ -262,14 +297,15 @@ export default function ProfessorDashboard() {
             throw new Error(`Tema criado, mas falhou ao enviar o anexo "${file.name}": ${uploadError.message}`)
           }
           const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
-          const { error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaCriado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
+          const { data: anexoCriado, error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaCriado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }]).select().single()
           if (anexoError) {
             throw new Error(`Tema criado, mas falhou ao salvar o anexo "${file.name}": ${anexoError.message}`)
           }
+          if (anexoCriado) anexosCriados.push(anexoCriado)
         }
       }
 
-      setTemas((prevTemas) => [temaCriado, ...prevTemas])
+      setTemas((prevTemas) => [{ ...temaCriado, temas_alunos: alunosSelecionados.map(id => ({ aluno_id: id })), temas_anexos: anexosCriados }, ...prevTemas])
       setNovoTema({ titulo: '', descricao: '', prazo: '' })
       setAlunosSelecionados([])
       setArquivosTemaUpload([])
@@ -1084,32 +1120,79 @@ export default function ProfessorDashboard() {
               {loadingMateriais ? <p className="text-gray-500 dark:text-gray-400">Carregando materiais...</p> : materiais.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhum material cadastrado ainda.</p> : (
                 <div className="space-y-3">
                   {materiais.map((mat) => (
-                    <div key={mat.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative">
-                      <button onClick={() => handleDeletarMaterial(mat.id)} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Excluir material">
+                    <div key={mat.id} onClick={() => setMaterialSelecionado(mat)} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
+                      <button onClick={(e) => { e.stopPropagation(); handleDeletarMaterial(mat.id) }} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Excluir material">
                         <Trash2 className="w-4 h-4" />
                       </button>
                       <h3 className="font-semibold text-black dark:text-white pr-8">{mat.titulo}</h3>
                       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{mat.descricao}</p>
-                      <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
-                        Aluno{mat.materiais_alunos && mat.materiais_alunos.length > 1 ? 's' : ''}: <span className="font-medium text-black dark:text-white">
-                          {mat.materiais_alunos && mat.materiais_alunos.length > 0
-                            ? mat.materiais_alunos.map((v: any) => alunos.find(a => a.id === v.aluno_id)?.name).filter(Boolean).join(', ') || 'Não informado'
-                            : 'Não informado'}
-                        </span>
-                      </p>
-                      {mat.created_at && (
-                        <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
-                          <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(mat.created_at).toLocaleDateString('pt-BR')}</span>
-                          <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(mat.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-                        </div>
-                      )}
-                      {mat.arquivo_url && (
-                        <a href={mat.arquivo_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
-                          📄 Baixar/Visualizar Arquivo Anexado
-                        </a>
-                      )}
+                      <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-3">
+                        <span className="flex items-center gap-1"><Users className="w-3 h-3" /> {mat.materiais_alunos?.length || 0} aluno{mat.materiais_alunos?.length === 1 ? '' : 's'}</span>
+                        {mat.created_at && (
+                          <>
+                            <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(mat.created_at).toLocaleDateString('pt-BR')}</span>
+                            <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(mat.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                          </>
+                        )}
+                        {mat.arquivo_url && <span className="flex items-center gap-1"><FileText className="w-3 h-3" /> anexo</span>}
+                      </div>
+                      <p className="text-xs text-blue-600 dark:text-blue-400 font-medium mt-3">Clique para ver detalhes →</p>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {materialSelecionado && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => setMaterialSelecionado(null)}>
+                  <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-start justify-between mb-1">
+                      <h3 className="font-bold text-black dark:text-white flex items-center gap-2 pr-4"><BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" /> {materialSelecionado.titulo}</h3>
+                      <button onClick={() => setMaterialSelecionado(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                    </div>
+                    {materialSelecionado.created_at && (
+                      <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
+                        <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(materialSelecionado.created_at).toLocaleDateString('pt-BR')}</span>
+                        <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(materialSelecionado.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                      </div>
+                    )}
+
+                    {materialSelecionado.descricao && (
+                      <div className="mt-4">
+                        <h4 className="text-sm font-bold text-black dark:text-white mb-2">Descrição / Instruções</h4>
+                        <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{materialSelecionado.descricao}</div>
+                      </div>
+                    )}
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Alunos que receberam este material</h4>
+                      {materialSelecionado.materiais_alunos && materialSelecionado.materiais_alunos.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {materialSelecionado.materiais_alunos.map((v: any, idx: number) => (
+                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-3 py-1.5 rounded-full">
+                              <Users className="w-3 h-3" /> {alunos.find(a => a.id === v.aluno_id)?.name || 'Aluno'}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum aluno vinculado a este material.</p>
+                      )}
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Arquivo</h4>
+                      {materialSelecionado.arquivo_url ? (
+                        <a href={materialSelecionado.arquivo_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                          📄 Visualizar / Baixar Arquivo
+                        </a>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum arquivo anexado a este material.</p>
+                      )}
+                    </div>
+
+                    <div className="flex gap-3 mt-6">
+                      <button onClick={() => setMaterialSelecionado(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1153,20 +1236,91 @@ export default function ProfessorDashboard() {
 
               {loadingTemas ? <p className="text-gray-500 dark:text-gray-400">Carregando temas...</p> : temas.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhum tema criado ainda.</p> : (
                 <div className="space-y-3">
-                  {temas.map((tema) => (
-                    <div key={tema.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
+                  {temas.map((tema: any) => (
+                    <div key={tema.id} onClick={() => setTemaSelecionado(tema)} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
                       <div className="flex items-start justify-between">
-                        <h3 className="font-semibold text-black dark:text-white">{tema.titulo}</h3>
-                        <div className="flex items-center gap-2 ml-2">
-                          <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span>
-                          <button onClick={() => handleDeletarTema(tema.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1" title="Excluir tema">
+                        <h3 className="font-semibold text-black dark:text-white pr-16">{tema.titulo}</h3>
+                        <div className="flex items-center gap-2 ml-2 absolute top-4 right-4">
+                          <button onClick={(e) => { e.stopPropagation(); handleDeletarTema(tema.id) }} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1" title="Excluir tema">
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
                       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{tema.descricao}</p>
+                      <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-3">
+                        <span className="flex items-center gap-1"><Users className="w-3 h-3" /> {tema.temas_alunos?.length || 0} aluno{tema.temas_alunos?.length === 1 ? '' : 's'}</span>
+                        {tema.created_at && <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(tema.created_at).toLocaleDateString('pt-BR')}</span>}
+                        {tema.created_at && <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(tema.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
+                        <span className="text-gray-400 dark:text-gray-500">Prazo: {new Date(tema.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span>
+                        {tema.temas_anexos && tema.temas_anexos.length > 0 && <span className="flex items-center gap-1"><FileText className="w-3 h-3" /> {tema.temas_anexos.length} anexo{tema.temas_anexos.length > 1 ? 's' : ''}</span>}
+                      </div>
+                      <p className="text-xs text-blue-600 dark:text-blue-400 font-medium mt-3">Clique para ver detalhes →</p>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {temaSelecionado && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => setTemaSelecionado(null)}>
+                  <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-start justify-between mb-1">
+                      <h3 className="font-bold text-black dark:text-white flex items-center gap-2 pr-4"><BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" /> {temaSelecionado.titulo}</h3>
+                      <button onClick={() => setTemaSelecionado(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                    </div>
+                    <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
+                      {temaSelecionado.created_at && <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> Enviado em {new Date(temaSelecionado.created_at).toLocaleDateString('pt-BR')}</span>}
+                      {temaSelecionado.created_at && <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(temaSelecionado.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
+                      <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> Prazo: {new Date(temaSelecionado.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span>
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Descrição / Proposta</h4>
+                      <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{temaSelecionado.descricao}</div>
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Alunos que receberam este tema</h4>
+                      {temaSelecionado.temas_alunos && temaSelecionado.temas_alunos.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {temaSelecionado.temas_alunos.map((v: any, idx: number) => (
+                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-3 py-1.5 rounded-full">
+                              <Users className="w-3 h-3" /> {alunos.find(a => a.id === v.aluno_id)?.name || 'Aluno'}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum aluno vinculado a este tema.</p>
+                      )}
+                    </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Materiais de Apoio</h4>
+                      {temaSelecionado.temas_anexos && temaSelecionado.temas_anexos.length > 0 ? (
+                        <div className="space-y-2">
+                          {temaSelecionado.temas_anexos.map((anexo: any, idx: number) => {
+                            const isImagem = anexo.tipo?.startsWith('image/') || anexo.url?.match(/\.(jpg|jpeg|png|webp|gif)$/i)
+                            const nomeArquivo = anexo.nome_arquivo || `Anexo ${idx + 1}`
+                            return isImagem ? (
+                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="block">
+                                <img src={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2" />
+                                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{nomeArquivo}</p>
+                              </a>
+                            ) : (
+                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                                📄 {nomeArquivo} — Visualizar / Baixar
+                              </a>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum material de apoio anexado a este tema.</p>
+                      )}
+                    </div>
+
+                    <div className="flex gap-3 mt-6">
+                      <button onClick={() => setTemaSelecionado(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1213,8 +1367,12 @@ export default function ProfessorDashboard() {
                           <textarea required rows={2} value={notas[comp.feedback]} onChange={(e) => setNotas({ ...notas, [comp.feedback]: e.target.value })} placeholder="O que o aluno pode melhorar aqui..." className="w-full px-3 py-2 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500" />
                         </div>
                       ))}
+                      <div>
+                        <label className="text-sm font-semibold text-black dark:text-white mb-2 block">Anexar documentos (opcional)</label>
+                        <FileUploadCard files={arquivosCorrecaoUpload} onFilesChange={handleArquivosCorrecaoChange} onFileRemove={handleArquivosCorrecaoRemove} className="shadow-none border-gray-200 dark:border-zinc-700 w-full max-w-full" />
+                      </div>
                       <div className="flex gap-3">
-                        <button type="button" onClick={() => { setRedacaoSelecionada(null); setErroCorrecao(''); }} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-3 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
+                        <button type="button" onClick={() => { setRedacaoSelecionada(null); setErroCorrecao(''); setArquivosCorrecaoUpload([]); }} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-3 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
                         <button type="submit" disabled={corrigindo} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-3 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{corrigindo ? 'Salvando...' : 'Salvar Correção'}</button>
                       </div>
                     </form>

@@ -19,7 +19,7 @@ import { useTheme } from 'next-themes'
 interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string }
 interface TemaAnexo { id: string; tema_id: string; url: string; nome_arquivo?: string; tipo?: string }
 interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string }
-interface Correcao { redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_total: number; feedback_c1: string; feedback_c2: string; feedback_c3: string; feedback_c4: string; feedback_c5: string }
+interface Correcao { redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_total: number; feedback_c1: string; feedback_c2: string; feedback_c3: string; feedback_c4: string; feedback_c5: string; correcoes_anexos?: { id: string; url: string; nome_arquivo: string; tipo: string }[] }
 
 type ModoEnvio = 'texto' | 'foto' | 'pdf'
 // ABA DE MATERIAIS ADICIONADA AQUI
@@ -127,7 +127,7 @@ export default function AlunoDashboard() {
         setRedacoes(data)
         const redacaoIds = data.map((r) => r.id)
         if (redacaoIds.length > 0) {
-          const { data: correcoesData } = await supabase.from('correcoes').select('*').in('redacao_id', redacaoIds)
+          const { data: correcoesData } = await supabase.from('correcoes').select('*, correcoes_anexos(*)').in('redacao_id', redacaoIds)
           if (correcoesData) setCorrecoes(correcoesData)
         }
       }
@@ -582,6 +582,16 @@ export default function AlunoDashboard() {
                 </div>
               ))}
             </div>
+            {correcaoVisualizada.correcoes_anexos && correcaoVisualizada.correcoes_anexos.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <p className="text-sm font-semibold text-black dark:text-white">Documentos do professor</p>
+                {correcaoVisualizada.correcoes_anexos.map((anexo) => (
+                  <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                    📄 {anexo.nome_arquivo}
+                  </a>
+                ))}
+              </div>
+            )}
             <button onClick={() => setCorrecaoVisualizada(null)} className="w-full mt-4 bg-black dark:bg-white text-white dark:text-black py-3 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 transition-all">Fechar</button>
           </div>
         </div>
