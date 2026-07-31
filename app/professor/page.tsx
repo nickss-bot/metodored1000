@@ -70,6 +70,10 @@ export default function ProfessorDashboard() {
   const [salvandoAula, setSalvandoAula] = useState(false)
   const [aulaSelecionada, setAulaSelecionada] = useState<any>(null)
   const [temaSelecionado, setTemaSelecionado] = useState<any>(null)
+  const [showGerenciarAlunos, setShowGerenciarAlunos] = useState(false)
+  const [novosAlunosParaTema, setNovosAlunosParaTema] = useState<string[]>([])
+  const [adicionandoAlunosTema, setAdicionandoAlunosTema] = useState(false)
+  const [erroGerenciarAlunos, setErroGerenciarAlunos] = useState('')
   const [materialSelecionado, setMaterialSelecionado] = useState<any>(null)
 
   // ESTADOS DE MATERIAIS
@@ -596,6 +600,39 @@ export default function ProfessorDashboard() {
     }
   }
 
+  const handleAbrirGerenciarAlunos = () => {
+    setNovosAlunosParaTema([])
+    setErroGerenciarAlunos('')
+    setShowGerenciarAlunos(true)
+  }
+
+  const handleAdicionarAlunosAoTema = async () => {
+    if (!temaSelecionado) return
+    if (novosAlunosParaTema.length === 0) { setErroGerenciarAlunos('Selecione pelo menos um aluno.'); return }
+    setErroGerenciarAlunos('')
+    setAdicionandoAlunosTema(true)
+    try {
+      const vinculacoes = novosAlunosParaTema.map(alunoId => ({ tema_id: temaSelecionado.id, aluno_id: alunoId }))
+      // Apenas insere as novas vinculações — os alunos que já tinham o tema não são tocados,
+      // e nenhum registro novo de "tema" é criado.
+      const { data: vinculosCriados, error } = await supabase.from('temas_alunos').insert(vinculacoes).select()
+      if (error) throw error
+
+      const atualizarTemaComNovosAlunos = (t: any) => t.id === temaSelecionado.id
+        ? { ...t, temas_alunos: [...(t.temas_alunos || []), ...(vinculosCriados || vinculacoes)] }
+        : t
+
+      setTemas(prev => prev.map(atualizarTemaComNovosAlunos))
+      setTemaSelecionado((prev: any) => prev ? atualizarTemaComNovosAlunos(prev) : prev)
+      setNovosAlunosParaTema([])
+      setShowGerenciarAlunos(false)
+    } catch (err: any) {
+      setErroGerenciarAlunos(err.message)
+    } finally {
+      setAdicionandoAlunosTema(false)
+    }
+  }
+
   const handleDeletarRedacaoPendente = async (redacaoId: string) => {
     if (!confirm('Tem certeza de que deseja excluir este registro? Esta ação não poderá ser desfeita.')) return
     try {
@@ -619,6 +656,7 @@ export default function ProfessorDashboard() {
   }
 
   const toggleAlunoTema = (alunoId: string) => setAlunosSelecionados(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
+  const toggleNovoAlunoParaTema = (alunoId: string) => setNovosAlunosParaTema(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
   const toggleAlunoMaterial = (alunoId: string) => setAlunosMaterialSelecionados(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
 
   const totalAlunos = alunos.length
@@ -1279,7 +1317,12 @@ export default function ProfessorDashboard() {
                     </div>
 
                     <div className="mt-4">
-                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Alunos que receberam este tema</h4>
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-sm font-bold text-black dark:text-white">Alunos que receberam este tema</h4>
+                        <button onClick={handleAbrirGerenciarAlunos} className="flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                          <Plus className="w-3 h-3" /> Adicionar alunos
+                        </button>
+                      </div>
                       {temaSelecionado.temas_alunos && temaSelecionado.temas_alunos.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {temaSelecionado.temas_alunos.map((v: any, idx: number) => (
@@ -1320,6 +1363,40 @@ export default function ProfessorDashboard() {
                     <div className="flex gap-3 mt-6">
                       <button onClick={() => setTemaSelecionado(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
                     </div>
+
+                    {showGerenciarAlunos && (
+                      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]" onClick={() => setShowGerenciarAlunos(false)}>
+                        <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-start justify-between mb-1">
+                            <h3 className="font-bold text-black dark:text-white pr-4">Adicionar alunos a este tema</h3>
+                            <button onClick={() => setShowGerenciarAlunos(false)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                          </div>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">Os alunos que já têm este tema não serão afetados. Nenhum tema novo será criado — apenas o vínculo dos alunos escolhidos abaixo.</p>
+
+                          {erroGerenciarAlunos && <div className="p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm mb-4">{erroGerenciarAlunos}</div>}
+
+                          <div className="bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg p-4 max-h-64 overflow-y-auto space-y-2">
+                            {(() => {
+                              const idsComTema = new Set((temaSelecionado.temas_alunos || []).map((v: any) => v.aluno_id))
+                              const alunosDisponiveis = alunos.filter(a => !idsComTema.has(a.id))
+                              return alunosDisponiveis.length === 0 ? (
+                                <p className="text-sm text-gray-400 dark:text-gray-500">Todos os alunos já receberam este tema.</p>
+                              ) : alunosDisponiveis.map(aluno => (
+                                <label key={aluno.id} className="flex items-center gap-3 p-2 hover:bg-gray-100 dark:hover:bg-zinc-700 rounded cursor-pointer transition-colors">
+                                  <input type="checkbox" checked={novosAlunosParaTema.includes(aluno.id)} onChange={() => toggleNovoAlunoParaTema(aluno.id)} className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500 border-gray-300 dark:border-zinc-600" />
+                                  <span className="text-sm text-black dark:text-white font-medium">{aluno.name}</span>
+                                </label>
+                              ))
+                            })()}
+                          </div>
+
+                          <div className="flex gap-3 mt-6">
+                            <button onClick={() => setShowGerenciarAlunos(false)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
+                            <button onClick={handleAdicionarAlunosAoTema} disabled={adicionandoAlunosTema || novosAlunosParaTema.length === 0} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-2 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{adicionandoAlunosTema ? 'Adicionando...' : 'Adicionar'}</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
