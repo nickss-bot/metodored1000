@@ -18,13 +18,23 @@ import { useTheme } from 'next-themes'
 
 type Tab = 'dashboard' | 'alunos' | 'temas' | 'correcoes' | 'pagamentos' | 'aulas' | 'materiais'
 
-interface Aluno { id: string; name: string; email: string; created_at: string }
-interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string }
-interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string; temas?: { titulo: string }; users?: { name: string } }
-interface Correcao { id: string; redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_total: number; corrigido_em: string }
+interface Aluno { id: string; name: string; email: string; created_at: string; modalidade?: 'enem' | 'vestibular' }
+interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }
+interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string; temas?: { titulo: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }; users?: { name: string } }
+interface Correcao { id: string; redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_v1?: number; nota_v2?: number; nota_v3?: number; nota_v4?: number; nota_total: number; corrigido_em: string }
 
 const STATUS_COLORS: Record<string, string> = { corrigida: '#1d4ed8', aguardando: '#f59e0b', rascunho: '#9ca3af' }
 const STATUS_LABELS: Record<string, string> = { corrigida: 'Corrigidas', aguardando: 'Aguardando correção', rascunho: 'Rascunhos' }
+
+const CRITERIOS_VESTIBULAR = [
+  { nota: 'v1' as const, feedback: 'feedbackV1' as const, label: 'Tema, coletânea e autoria', pergunta: 'A resposta sustenta um ponto de vista próprio?', peso: 3 },
+  { nota: 'v2' as const, feedback: 'feedbackV2' as const, label: 'Gênero e tipo textual', pergunta: 'O texto cumpre a composição solicitada?', peso: 2 },
+  { nota: 'v3' as const, feedback: 'feedbackV3' as const, label: 'Coesão, coerência e progressão', pergunta: 'Cada etapa faz o raciocínio avançar?', peso: 3 },
+  { nota: 'v4' as const, feedback: 'feedbackV4' as const, label: 'Convenções da escrita', pergunta: 'A linguagem é precisa, concisa e formal?', peso: 2 },
+]
+// Pontuação bruta máxima = soma dos pesos × 3 (nota-base vai de 0 a 3 por critério)
+const PONTUACAO_BRUTA_MAXIMA_VESTIBULAR = CRITERIOS_VESTIBULAR.reduce((s, c) => s + c.peso * 3, 0) // = 30
+const ESCALA_FINAL_VESTIBULAR = 50 // nota final convertida, pedagogicamente equivalente ao "nota_total" do ENEM (0-1000)
 
 export default function ProfessorDashboard() {
   const router = useRouter()
@@ -40,7 +50,13 @@ export default function ProfessorDashboard() {
   const [professorNome, setProfessorNome] = useState('')
   
   const [showForm, setShowForm] = useState(false)
-  const [novoTema, setNovoTema] = useState({ titulo: '', descricao: '', prazo: '' })
+  const [novoTema, setNovoTema] = useState<{ titulo: string; descricao: string; prazo: string; tipoRedacao: 'enem' | 'vestibular' | 'concurso' }>({ titulo: '', descricao: '', prazo: '', tipoRedacao: 'enem' })
+  const [editandoTema, setEditandoTema] = useState(false)
+  const [formEditarTema, setFormEditarTema] = useState<{ titulo: string; descricao: string; prazo: string; tipoRedacao: 'enem' | 'vestibular' | 'concurso' }>({ titulo: '', descricao: '', prazo: '', tipoRedacao: 'enem' })
+  const [salvandoEdicaoTema, setSalvandoEdicaoTema] = useState(false)
+  const [erroEdicaoTema, setErroEdicaoTema] = useState('')
+  const [arquivosEdicaoTemaUpload, setArquivosEdicaoTemaUpload] = useState<UploadedFile[]>([])
+  const [removendoAnexoTema, setRemovendoAnexoTema] = useState<string | null>(null)
   const [alunosSelecionados, setAlunosSelecionados] = useState<string[]>([])
   
   const [arquivosTemaUpload, setArquivosTemaUpload] = useState<UploadedFile[]>([])
@@ -53,7 +69,8 @@ export default function ProfessorDashboard() {
   const [redacoesPendentes, setRedacoesPendentes] = useState<Redacao[]>([])
   const [loadingRedacoes, setLoadingRedacoes] = useState(true)
   const [redacaoSelecionada, setRedacaoSelecionada] = useState<Redacao | null>(null)
-  const [notas, setNotas] = useState({ c1: '', c2: '', c3: '', c4: '', c5: '', feedbackC1: '', feedbackC2: '', feedbackC3: '', feedbackC4: '', feedbackC5: '' })
+  const NOTAS_VAZIAS = { c1: '', c2: '', c3: '', c4: '', c5: '', feedbackC1: '', feedbackC2: '', feedbackC3: '', feedbackC4: '', feedbackC5: '', v1: '', v2: '', v3: '', v4: '', feedbackV1: '', feedbackV2: '', feedbackV3: '', feedbackV4: '' }
+  const [notas, setNotas] = useState(NOTAS_VAZIAS)
   const [corrigindo, setCorrigindo] = useState(false)
   const [erroCorrecao, setErroCorrecao] = useState('')
 
@@ -81,10 +98,22 @@ export default function ProfessorDashboard() {
   const [loadingMateriais, setLoadingMateriais] = useState(true)
   const [showMaterialForm, setShowMaterialForm] = useState(false)
   const [novoMaterial, setNovoMaterial] = useState({ titulo: '', descricao: '' })
+  const [editandoMaterial, setEditandoMaterial] = useState(false)
+  const [formEditarMaterial, setFormEditarMaterial] = useState({ titulo: '', descricao: '' })
+  const [arquivosEdicaoMaterialUpload, setArquivosEdicaoMaterialUpload] = useState<UploadedFile[]>([])
+  const [salvandoEdicaoMaterial, setSalvandoEdicaoMaterial] = useState(false)
+  const [erroEdicaoMaterial, setErroEdicaoMaterial] = useState('')
   const [alunosMaterialSelecionados, setAlunosMaterialSelecionados] = useState<string[]>([])
   const [arquivosMaterialUpload, setArquivosMaterialUpload] = useState<UploadedFile[]>([])
   const [criandoMaterial, setCriandoMaterial] = useState(false)
   const [erroMaterial, setErroMaterial] = useState('')
+
+  // ESTADOS DE GERENCIAMENTO DE ALUNOS EM MATERIAIS (adicionar/remover sem duplicar material)
+  const [showGerenciarAlunosMaterial, setShowGerenciarAlunosMaterial] = useState(false)
+  const [novosAlunosParaMaterial, setNovosAlunosParaMaterial] = useState<string[]>([])
+  const [adicionandoAlunosMaterial, setAdicionandoAlunosMaterial] = useState(false)
+  const [erroGerenciarAlunosMaterial, setErroGerenciarAlunosMaterial] = useState('')
+  const [removendoAlunoVinculo, setRemovendoAlunoVinculo] = useState<string | null>(null)
 
   const [todasRedacoes, setTodasRedacoes] = useState<Redacao[]>([])
   const [todasCorrecoes, setTodasCorrecoes] = useState<Correcao[]>([])
@@ -132,7 +161,7 @@ export default function ProfessorDashboard() {
       const { data: temasDoProfessor } = await supabase.from('temas').select('id').eq('professor_id', profId)
       if (temasDoProfessor && temasDoProfessor.length > 0) {
         const temaIds = temasDoProfessor.map((t) => t.id)
-        const { data: redacoesData } = await supabase.from('redacoes').select('*, temas(titulo), users(name)').in('tema_id', temaIds)
+        const { data: redacoesData } = await supabase.from('redacoes').select('*, temas(titulo, tipo_redacao), users(name)').in('tema_id', temaIds)
         if (redacoesData) {
           setTodasRedacoes(redacoesData as any)
           const redacaoIds = redacoesData.map((r) => r.id)
@@ -150,7 +179,7 @@ export default function ProfessorDashboard() {
       const { data: temasDoProfessor } = await supabase.from('temas').select('id').eq('professor_id', profId)
       if (temasDoProfessor && temasDoProfessor.length > 0) {
         const temaIds = temasDoProfessor.map((t) => t.id)
-        const { data, error } = await supabase.from('redacoes').select('*, temas(titulo), users(name)').in('tema_id', temaIds).eq('status', 'aguardando').order('enviado_em', { ascending: true })
+        const { data, error } = await supabase.from('redacoes').select('*, temas(titulo, tipo_redacao), users(name)').in('tema_id', temaIds).eq('status', 'aguardando').order('enviado_em', { ascending: true })
         if (!error && data) setRedacoesPendentes(data as any)
       }
       setLoadingRedacoes(false)
@@ -165,7 +194,7 @@ export default function ProfessorDashboard() {
 
     const fetchAlunos = async (professorId: string) => {
       setLoadingAlunos(true)
-      const { data, error } = await supabase.from('professor_aluno').select('aluno_id, users!professor_aluno_aluno_id_fkey(id, name, email, created_at)').eq('professor_id', professorId)
+      const { data, error } = await supabase.from('professor_aluno').select('aluno_id, users!professor_aluno_aluno_id_fkey(id, name, email, created_at, modalidade)').eq('professor_id', professorId)
       if (!error && data) {
         const listaAlunos = data.map((item: any) => item.users).filter(Boolean)
         setAlunos(listaAlunos)
@@ -199,6 +228,29 @@ export default function ProfessorDashboard() {
   }
   const handleArquivosTemaRemove = (id: string) => setArquivosTemaUpload(prev => prev.filter(f => f.id !== id))
 
+  const handleArquivosEdicaoTemaChange = (newFiles: File[]) => {
+    const newUploads = newFiles.map((file) => ({ id: `${file.name}-${Date.now()}`, file, progress: 100, status: "completed" as const }))
+    setArquivosEdicaoTemaUpload((prev) => [...prev, ...newUploads])
+  }
+  const handleArquivosEdicaoTemaRemove = (id: string) => setArquivosEdicaoTemaUpload(prev => prev.filter(f => f.id !== id))
+
+  const handleRemoverAnexoTema = async (anexoId: string) => {
+    if (!temaSelecionado) return
+    if (!confirm('Remover este anexo do tema? Ele deixará de aparecer para os alunos imediatamente.')) return
+    setRemovendoAnexoTema(anexoId)
+    try {
+      const { error } = await supabase.from('temas_anexos').delete().eq('id', anexoId)
+      if (error) throw error
+      const atualizarTemaSemAnexo = (t: any) => t.id === temaSelecionado.id ? { ...t, temas_anexos: (t.temas_anexos || []).filter((a: any) => a.id !== anexoId) } : t
+      setTemas(prev => prev.map(atualizarTemaSemAnexo))
+      setTemaSelecionado((prev: any) => prev ? atualizarTemaSemAnexo(prev) : prev)
+    } catch (err: any) {
+      alert(`Erro ao remover anexo: ${err.message}`)
+    } finally {
+      setRemovendoAnexoTema(null)
+    }
+  }
+
   const handleArquivosAulaChange = (newFiles: File[]) => {
     const newUploads = newFiles.map((file) => ({ id: `${file.name}-${Date.now()}`, file, progress: 100, status: "completed" as const }))
     setArquivosAulaUpload((prev) => [...prev, ...newUploads])
@@ -211,6 +263,12 @@ export default function ProfessorDashboard() {
   }
   const handleArquivosMaterialRemove = (id: string) => setArquivosMaterialUpload(prev => prev.filter(f => f.id !== id))
 
+  const handleArquivosEdicaoMaterialChange = (newFiles: File[]) => {
+    const newUploads = newFiles.map((file) => ({ id: `${file.name}-${Date.now()}`, file, progress: 100, status: "completed" as const }))
+    setArquivosEdicaoMaterialUpload((prev) => [...prev, ...newUploads])
+  }
+  const handleArquivosEdicaoMaterialRemove = (id: string) => setArquivosEdicaoMaterialUpload(prev => prev.filter(f => f.id !== id))
+
   const handleArquivosCorrecaoChange = (newFiles: File[]) => {
     const newUploads = newFiles.map((file) => ({ id: `${file.name}-${Date.now()}`, file, progress: 100, status: "completed" as const }))
     setArquivosCorrecaoUpload((prev) => [...prev, ...newUploads])
@@ -222,13 +280,28 @@ export default function ProfessorDashboard() {
     e.preventDefault()
     if (!redacaoSelecionada) return
     setErroCorrecao('')
-    const c1 = Number(notas.c1); const c2 = Number(notas.c2); const c3 = Number(notas.c3); const c4 = Number(notas.c4); const c5 = Number(notas.c5)
-    if ([c1, c2, c3, c4, c5].some((n) => isNaN(n) || n < 0 || n > 200)) { setErroCorrecao('Todas as notas devem ser entre 0 e 200'); return }
+    const tipoRedacao = redacaoSelecionada.temas?.tipo_redacao || 'enem'
+
+    let payloadNotas: Record<string, any> = {}
+    let notaTotal = 0
+
+    if (tipoRedacao === 'vestibular') {
+      const v1 = Number(notas.v1); const v2 = Number(notas.v2); const v3 = Number(notas.v3); const v4 = Number(notas.v4)
+      if ([v1, v2, v3, v4].some((n) => isNaN(n) || n < 0 || n > 3)) { setErroCorrecao('Todas as notas devem ser entre 0 e 3'); return }
+      const notasPorCriterio: Record<string, number> = { v1, v2, v3, v4 }
+      const pontuacaoBruta = CRITERIOS_VESTIBULAR.reduce((s, crit) => s + notasPorCriterio[crit.nota] * crit.peso, 0)
+      notaTotal = Math.round((pontuacaoBruta / PONTUACAO_BRUTA_MAXIMA_VESTIBULAR) * ESCALA_FINAL_VESTIBULAR)
+      payloadNotas = { nota_v1: v1, nota_v2: v2, nota_v3: v3, nota_v4: v4, feedback_v1: notas.feedbackV1, feedback_v2: notas.feedbackV2, feedback_v3: notas.feedbackV3, feedback_v4: notas.feedbackV4 }
+    } else {
+      const c1 = Number(notas.c1); const c2 = Number(notas.c2); const c3 = Number(notas.c3); const c4 = Number(notas.c4); const c5 = Number(notas.c5)
+      if ([c1, c2, c3, c4, c5].some((n) => isNaN(n) || n < 0 || n > 200)) { setErroCorrecao('Todas as notas devem ser entre 0 e 200'); return }
+      notaTotal = c1 + c2 + c3 + c4 + c5
+      payloadNotas = { nota_c1: c1, nota_c2: c2, nota_c3: c3, nota_c4: c4, nota_c5: c5, feedback_c1: notas.feedbackC1, feedback_c2: notas.feedbackC2, feedback_c3: notas.feedbackC3, feedback_c4: notas.feedbackC4, feedback_c5: notas.feedbackC5 }
+    }
 
     setCorrigindo(true)
     try {
-      const notaTotal = c1 + c2 + c3 + c4 + c5
-      const { data: correcaoCriada, error: correcaoError } = await supabase.from('correcoes').insert([{ redacao_id: redacaoSelecionada.id, nota_c1: c1, nota_c2: c2, nota_c3: c3, nota_c4: c4, nota_c5: c5, nota_total: notaTotal, feedback_c1: notas.feedbackC1, feedback_c2: notas.feedbackC2, feedback_c3: notas.feedbackC3, feedback_c4: notas.feedbackC4, feedback_c5: notas.feedbackC5 }]).select().single()
+      const { data: correcaoCriada, error: correcaoError } = await supabase.from('correcoes').insert([{ redacao_id: redacaoSelecionada.id, ...payloadNotas, nota_total: notaTotal }]).select().single()
       if (correcaoError) throw correcaoError
 
       if (arquivosCorrecaoUpload.length > 0) {
@@ -258,22 +331,86 @@ export default function ProfessorDashboard() {
       const { error: statusError } = await supabase.from('redacoes').update({ status: 'corrigida' }).eq('id', redacaoSelecionada.id)
       if (statusError) throw statusError
 
-      const { data: mensalidadeAtual } = await supabase
+      const { data: mensalidadeExistente } = await supabase
         .from('mensalidades')
-        .select('correcoes_usadas')
+        .select('id, correcoes_usadas')
         .eq('aluno_id', redacaoSelecionada.aluno_id)
-        .single()
+        .maybeSingle()
 
-      await supabase
-        .from('mensalidades')
-        .update({ correcoes_usadas: (mensalidadeAtual?.correcoes_usadas ?? 0) + 1 })
-        .eq('aluno_id', redacaoSelecionada.aluno_id)
+      if (mensalidadeExistente) {
+        const { error: erroContador } = await supabase
+          .from('mensalidades')
+          .update({ correcoes_usadas: (mensalidadeExistente.correcoes_usadas ?? 0) + 1 })
+          .eq('id', mensalidadeExistente.id)
+        if (erroContador) console.error('Erro ao atualizar contador de correções:', erroContador)
+      } else {
+        const { error: erroCriarMensalidade } = await supabase
+          .from('mensalidades')
+          .insert([{ aluno_id: redacaoSelecionada.aluno_id, professor_id: professorId, correcoes_usadas: 1, status: 'Pendente' }])
+        if (erroCriarMensalidade) console.error('Erro ao criar registro de mensalidade:', erroCriarMensalidade)
+      }
 
       setRedacoesPendentes(redacoesPendentes.filter((r) => r.id !== redacaoSelecionada.id))
       setRedacaoSelecionada(null)
-      setNotas({ c1: '', c2: '', c3: '', c4: '', c5: '', feedbackC1: '', feedbackC2: '', feedbackC3: '', feedbackC4: '', feedbackC5: '' })
+      setNotas(NOTAS_VAZIAS)
       setArquivosCorrecaoUpload([])
     } catch (err: any) { setErroCorrecao(err.message) } finally { setCorrigindo(false) }
+  }
+
+  const handleAbrirEdicaoTema = () => {
+    if (!temaSelecionado) return
+    setFormEditarTema({
+      titulo: temaSelecionado.titulo,
+      descricao: temaSelecionado.descricao,
+      prazo: temaSelecionado.prazo ? new Date(temaSelecionado.prazo).toISOString().split('T')[0] : '',
+      tipoRedacao: temaSelecionado.tipo_redacao || 'enem',
+    })
+    setErroEdicaoTema('')
+    setArquivosEdicaoTemaUpload([])
+    setEditandoTema(true)
+  }
+
+  const handleSalvarEdicaoTema = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!temaSelecionado) return
+    if (!formEditarTema.titulo.trim()) { setErroEdicaoTema('O título é obrigatório.'); return }
+    setErroEdicaoTema('')
+    setSalvandoEdicaoTema(true)
+    try {
+      const { data: temaAtualizado, error } = await supabase.from('temas').update({
+        titulo: formEditarTema.titulo,
+        descricao: formEditarTema.descricao,
+        prazo: formEditarTema.prazo,
+        tipo_redacao: formEditarTema.tipoRedacao,
+      }).eq('id', temaSelecionado.id).select().single()
+      if (error) throw error
+      if (!temaAtualizado) throw new Error('Não foi possível confirmar a atualização deste tema (nenhuma linha retornada — verifique as permissões/RLS da tabela "temas" no Supabase).')
+
+      const novosAnexos: any[] = []
+      if (arquivosEdicaoTemaUpload.length > 0) {
+        for (const uploaded of arquivosEdicaoTemaUpload) {
+          const file = uploaded.file
+          const fileExt = file.name.split('.').pop()
+          const fileName = `${temaSelecionado.id}-${Math.random()}.${fileExt}`
+          const { error: uploadError } = await supabase.storage.from('redacoes').upload(`temas/${fileName}`, file)
+          if (uploadError) throw new Error(`Tema atualizado, mas falhou ao enviar o anexo "${file.name}": ${uploadError.message}`)
+          const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
+          const { data: anexoCriado, error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaSelecionado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }]).select().single()
+          if (anexoError) throw new Error(`Tema atualizado, mas falhou ao salvar o anexo "${file.name}": ${anexoError.message}`)
+          if (anexoCriado) novosAnexos.push(anexoCriado)
+        }
+      }
+
+      const atualizarTema = (t: any) => t.id === temaSelecionado.id ? { ...t, ...formEditarTema, tipo_redacao: formEditarTema.tipoRedacao, temas_anexos: [...(t.temas_anexos || []), ...novosAnexos] } : t
+      setTemas(prev => prev.map(atualizarTema))
+      setTemaSelecionado((prev: any) => prev ? atualizarTema(prev) : prev)
+      setArquivosEdicaoTemaUpload([])
+      setEditandoTema(false)
+    } catch (err: any) {
+      setErroEdicaoTema(err.message)
+    } finally {
+      setSalvandoEdicaoTema(false)
+    }
   }
 
   const handleCriarTema = async (e: React.FormEvent) => {
@@ -283,7 +420,7 @@ export default function ProfessorDashboard() {
     setCriandoTema(true)
 
     try {
-      const { data: temaCriado, error } = await supabase.from('temas').insert([{ professor_id: professorId, titulo: novoTema.titulo, descricao: novoTema.descricao, prazo: novoTema.prazo }]).select().single()
+      const { data: temaCriado, error } = await supabase.from('temas').insert([{ professor_id: professorId, titulo: novoTema.titulo, descricao: novoTema.descricao, prazo: novoTema.prazo, tipo_redacao: novoTema.tipoRedacao }]).select().single()
       if (error) throw error
 
       const vinculacoes = alunosSelecionados.map(id => ({ tema_id: temaCriado.id, aluno_id: id }))
@@ -310,11 +447,55 @@ export default function ProfessorDashboard() {
       }
 
       setTemas((prevTemas) => [{ ...temaCriado, temas_alunos: alunosSelecionados.map(id => ({ aluno_id: id })), temas_anexos: anexosCriados }, ...prevTemas])
-      setNovoTema({ titulo: '', descricao: '', prazo: '' })
+      setNovoTema({ titulo: '', descricao: '', prazo: '', tipoRedacao: 'enem' })
       setAlunosSelecionados([])
       setArquivosTemaUpload([])
       setShowForm(false)
     } catch (err: any) { setErroTema(err.message) } finally { setCriandoTema(false) }
+  }
+
+  const handleAbrirEdicaoMaterial = () => {
+    if (!materialSelecionado) return
+    setFormEditarMaterial({ titulo: materialSelecionado.titulo, descricao: materialSelecionado.descricao || '' })
+    setArquivosEdicaoMaterialUpload([])
+    setErroEdicaoMaterial('')
+    setEditandoMaterial(true)
+  }
+
+  const handleSalvarEdicaoMaterial = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!materialSelecionado) return
+    if (!formEditarMaterial.titulo.trim()) { setErroEdicaoMaterial('O título é obrigatório.'); return }
+    setErroEdicaoMaterial('')
+    setSalvandoEdicaoMaterial(true)
+    try {
+      const updatePayload: any = { titulo: formEditarMaterial.titulo, descricao: formEditarMaterial.descricao }
+
+      // Se o professor anexou um novo arquivo, ele substitui o arquivo atual do material.
+      if (arquivosEdicaoMaterialUpload.length > 0) {
+        const file = arquivosEdicaoMaterialUpload[0].file
+        const fileExt = file.name.split('.').pop()
+        const fileName = `material-${Date.now()}.${fileExt}`
+        const { error: uploadError } = await supabase.storage.from('redacoes').upload(`materiais/${fileName}`, file)
+        if (uploadError) throw uploadError
+        const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`materiais/${fileName}`)
+        updatePayload.arquivo_url = urlData.publicUrl
+      }
+
+      const { data: materialAtualizado, error } = await supabase.from('materiais').update(updatePayload).eq('id', materialSelecionado.id).select().single()
+      if (error) throw error
+      if (!materialAtualizado) throw new Error('Não foi possível confirmar a atualização deste material (nenhuma linha retornada — verifique as permissões/RLS da tabela "materiais" no Supabase).')
+
+      const atualizarMaterial = (m: any) => m.id === materialSelecionado.id ? { ...m, ...updatePayload } : m
+      setMateriais(prev => prev.map(atualizarMaterial))
+      setMaterialSelecionado((prev: any) => prev ? atualizarMaterial(prev) : prev)
+      setArquivosEdicaoMaterialUpload([])
+      setEditandoMaterial(false)
+    } catch (err: any) {
+      setErroEdicaoMaterial(err.message)
+    } finally {
+      setSalvandoEdicaoMaterial(false)
+    }
   }
 
   const handleCriarMaterial = async (e: React.FormEvent) => {
@@ -528,6 +709,21 @@ export default function ProfessorDashboard() {
     }
   }
 
+  const [salvandoModalidade, setSalvandoModalidade] = useState<string | null>(null)
+  const handleAtualizarModalidadeAluno = async (alunoId: string, modalidade: 'enem' | 'vestibular') => {
+    setSalvandoModalidade(alunoId)
+    try {
+      const { data: usuarioAtualizado, error } = await supabase.from('users').update({ modalidade }).eq('id', alunoId).select().single()
+      if (error) throw error
+      if (!usuarioAtualizado) throw new Error('Não foi possível confirmar a atualização (nenhuma linha retornada — verifique as permissões/RLS da tabela "users" no Supabase).')
+      setAlunos(prev => prev.map(a => a.id === alunoId ? { ...a, modalidade } : a))
+    } catch (err: any) {
+      alert(`Erro ao atualizar modalidade: ${err.message}`)
+    } finally {
+      setSalvandoModalidade(null)
+    }
+  }
+
   const handleDeletarAluno = async (alunoId: string) => {
     if (!confirm('Tem certeza de que deseja excluir este registro? Esta ação não poderá ser desfeita.')) return
 
@@ -633,6 +829,81 @@ export default function ProfessorDashboard() {
     }
   }
 
+  const handleRemoverAlunoDoTema = async (alunoId: string) => {
+    if (!temaSelecionado) return
+    if (!confirm('Remover este aluno do tema? Ele perderá acesso imediatamente.')) return
+    setRemovendoAlunoVinculo(alunoId)
+    try {
+      const { error } = await supabase.from('temas_alunos').delete().eq('tema_id', temaSelecionado.id).eq('aluno_id', alunoId)
+      if (error) throw error
+
+      const atualizarTemaSemAluno = (t: any) => t.id === temaSelecionado.id
+        ? { ...t, temas_alunos: (t.temas_alunos || []).filter((v: any) => v.aluno_id !== alunoId) }
+        : t
+
+      setTemas(prev => prev.map(atualizarTemaSemAluno))
+      setTemaSelecionado((prev: any) => prev ? atualizarTemaSemAluno(prev) : prev)
+    } catch (err: any) {
+      alert(`Erro ao remover aluno: ${err.message}`)
+    } finally {
+      setRemovendoAlunoVinculo(null)
+    }
+  }
+
+  const handleAbrirGerenciarAlunosMaterial = () => {
+    setNovosAlunosParaMaterial([])
+    setErroGerenciarAlunosMaterial('')
+    setShowGerenciarAlunosMaterial(true)
+  }
+
+  const handleAdicionarAlunosAoMaterial = async () => {
+    if (!materialSelecionado) return
+    if (novosAlunosParaMaterial.length === 0) { setErroGerenciarAlunosMaterial('Selecione pelo menos um aluno.'); return }
+    setErroGerenciarAlunosMaterial('')
+    setAdicionandoAlunosMaterial(true)
+    try {
+      const vinculacoes = novosAlunosParaMaterial.map(alunoId => ({ material_id: materialSelecionado.id, aluno_id: alunoId }))
+      // Apenas insere as novas vinculações — os alunos que já tinham o material não são tocados,
+      // e nenhum material novo é criado.
+      const { data: vinculosCriados, error } = await supabase.from('materiais_alunos').insert(vinculacoes).select()
+      if (error) throw error
+
+      const atualizarMaterialComNovosAlunos = (m: any) => m.id === materialSelecionado.id
+        ? { ...m, materiais_alunos: [...(m.materiais_alunos || []), ...(vinculosCriados || vinculacoes)] }
+        : m
+
+      setMateriais(prev => prev.map(atualizarMaterialComNovosAlunos))
+      setMaterialSelecionado((prev: any) => prev ? atualizarMaterialComNovosAlunos(prev) : prev)
+      setNovosAlunosParaMaterial([])
+      setShowGerenciarAlunosMaterial(false)
+    } catch (err: any) {
+      setErroGerenciarAlunosMaterial(err.message)
+    } finally {
+      setAdicionandoAlunosMaterial(false)
+    }
+  }
+
+  const handleRemoverAlunoDoMaterial = async (alunoId: string) => {
+    if (!materialSelecionado) return
+    if (!confirm('Remover este aluno do material? Ele perderá acesso imediatamente.')) return
+    setRemovendoAlunoVinculo(alunoId)
+    try {
+      const { error } = await supabase.from('materiais_alunos').delete().eq('material_id', materialSelecionado.id).eq('aluno_id', alunoId)
+      if (error) throw error
+
+      const atualizarMaterialSemAluno = (m: any) => m.id === materialSelecionado.id
+        ? { ...m, materiais_alunos: (m.materiais_alunos || []).filter((v: any) => v.aluno_id !== alunoId) }
+        : m
+
+      setMateriais(prev => prev.map(atualizarMaterialSemAluno))
+      setMaterialSelecionado((prev: any) => prev ? atualizarMaterialSemAluno(prev) : prev)
+    } catch (err: any) {
+      alert(`Erro ao remover aluno: ${err.message}`)
+    } finally {
+      setRemovendoAlunoVinculo(null)
+    }
+  }
+
   const handleDeletarRedacaoPendente = async (redacaoId: string) => {
     if (!confirm('Tem certeza de que deseja excluir este registro? Esta ação não poderá ser desfeita.')) return
     try {
@@ -657,6 +928,7 @@ export default function ProfessorDashboard() {
 
   const toggleAlunoTema = (alunoId: string) => setAlunosSelecionados(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
   const toggleNovoAlunoParaTema = (alunoId: string) => setNovosAlunosParaTema(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
+  const toggleNovoAlunoParaMaterial = (alunoId: string) => setNovosAlunosParaMaterial(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
   const toggleAlunoMaterial = (alunoId: string) => setAlunosMaterialSelecionados(prev => prev.includes(alunoId) ? prev.filter(id => id !== alunoId) : [...prev, alunoId])
 
   const totalAlunos = alunos.length
@@ -665,13 +937,16 @@ export default function ProfessorDashboard() {
   const totalCorrigidas = todasRedacoes.filter((r) => r.status === 'corrigida').length
   const percentualCorrigidas = totalEnviadas > 0 ? Math.round((totalCorrigidas / totalEnviadas) * 100) : 0
 
-  const mediaCompetenciasTurma = todasCorrecoes.length > 0 ? {
-    c1: Math.round(todasCorrecoes.reduce((s, c) => s + c.nota_c1, 0) / todasCorrecoes.length),
-    c2: Math.round(todasCorrecoes.reduce((s, c) => s + c.nota_c2, 0) / todasCorrecoes.length),
-    c3: Math.round(todasCorrecoes.reduce((s, c) => s + c.nota_c3, 0) / todasCorrecoes.length),
-    c4: Math.round(todasCorrecoes.reduce((s, c) => s + c.nota_c4, 0) / todasCorrecoes.length),
-    c5: Math.round(todasCorrecoes.reduce((s, c) => s + c.nota_c5, 0) / todasCorrecoes.length),
-  } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  const mediaCompetenciasTurma = (() => {
+    const correcoesEnem = todasCorrecoes.filter((c) => c.nota_c1 !== null && c.nota_c1 !== undefined)
+    return correcoesEnem.length > 0 ? {
+      c1: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c1, 0) / correcoesEnem.length),
+      c2: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c2, 0) / correcoesEnem.length),
+      c3: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c3, 0) / correcoesEnem.length),
+      c4: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c4, 0) / correcoesEnem.length),
+      c5: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c5, 0) / correcoesEnem.length),
+    } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  })()
 
   const correcoesParaExibir = alunoFiltroDesempenho === 'todos'
     ? todasCorrecoes
@@ -680,23 +955,43 @@ export default function ProfessorDashboard() {
         return redacao?.aluno_id === alunoFiltroDesempenho
       })
 
-  const mediaCompetenciasExibida = correcoesParaExibir.length > 0 ? {
-    c1: Math.round(correcoesParaExibir.reduce((s, c) => s + c.nota_c1, 0) / correcoesParaExibir.length),
-    c2: Math.round(correcoesParaExibir.reduce((s, c) => s + c.nota_c2, 0) / correcoesParaExibir.length),
-    c3: Math.round(correcoesParaExibir.reduce((s, c) => s + c.nota_c3, 0) / correcoesParaExibir.length),
-    c4: Math.round(correcoesParaExibir.reduce((s, c) => s + c.nota_c4, 0) / correcoesParaExibir.length),
-    c5: Math.round(correcoesParaExibir.reduce((s, c) => s + c.nota_c5, 0) / correcoesParaExibir.length),
-  } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  const mediaCompetenciasExibida = (() => {
+    const correcoesEnem = correcoesParaExibir.filter((c) => c.nota_c1 !== null && c.nota_c1 !== undefined)
+    return correcoesEnem.length > 0 ? {
+      c1: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c1, 0) / correcoesEnem.length),
+      c2: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c2, 0) / correcoesEnem.length),
+      c3: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c3, 0) / correcoesEnem.length),
+      c4: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c4, 0) / correcoesEnem.length),
+      c5: Math.round(correcoesEnem.reduce((s, c) => s + c.nota_c5, 0) / correcoesEnem.length),
+    } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  })()
 
-  const evolucaoMensal = (() => {
-    const porMes: Record<string, number[]> = {}
-    todasCorrecoes.filter((c) => c.corrigido_em).sort((a, b) => new Date(a.corrigido_em).getTime() - new Date(b.corrigido_em).getTime()).forEach((c) => {
-        const data = new Date(c.corrigido_em)
-        const chave = data.toLocaleDateString('pt-BR', { month: 'short' })
-        if (!porMes[chave]) porMes[chave] = []
-        porMes[chave].push(c.nota_total)
+  const mediaCriteriosVestibularExibida = (() => {
+    const correcoesVestibular = correcoesParaExibir.filter((c) => c.nota_v1 !== null && c.nota_v1 !== undefined)
+    return correcoesVestibular.length > 0 ? {
+      v1: Math.round((correcoesVestibular.reduce((s, c) => s + (c.nota_v1 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      v2: Math.round((correcoesVestibular.reduce((s, c) => s + (c.nota_v2 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      v3: Math.round((correcoesVestibular.reduce((s, c) => s + (c.nota_v3 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      v4: Math.round((correcoesVestibular.reduce((s, c) => s + (c.nota_v4 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+    } : { v1: 0, v2: 0, v3: 0, v4: 0 }
+  })()
+
+  const evolucaoAlunoSelecionado = (() => {
+    if (alunoFiltroDesempenho === 'todos') return { pontos: [] as { data: string; valor: number }[], ehVestibular: false }
+    const alunoSel = alunos.find((a) => a.id === alunoFiltroDesempenho)
+    const ehVestibular = alunoSel?.modalidade === 'vestibular'
+    const redacaoIds = todasRedacoes.filter((r) => r.aluno_id === alunoFiltroDesempenho).map((r) => r.id)
+    const pontos = todasCorrecoes
+      .filter((c) => redacaoIds.includes(c.redacao_id))
+      .filter((c) => ehVestibular ? (c.nota_v1 !== null && c.nota_v1 !== undefined) : (c.nota_c1 !== null && c.nota_c1 !== undefined))
+      .filter((c) => c.corrigido_em)
+      .sort((a, b) => new Date(a.corrigido_em).getTime() - new Date(b.corrigido_em).getTime())
+      .map((c) => {
+        const notasPorCriterio: Record<string, number> = { v1: c.nota_v1 || 0, v2: c.nota_v2 || 0, v3: c.nota_v3 || 0, v4: c.nota_v4 || 0 }
+        const valor = ehVestibular ? CRITERIOS_VESTIBULAR.reduce((s, crit) => s + notasPorCriterio[crit.nota] * crit.peso, 0) : c.nota_total
+        return { data: new Date(c.corrigido_em).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }), valor }
       })
-    return Object.entries(porMes).map(([mes, notas]) => ({ mes: mes.charAt(0).toUpperCase() + mes.slice(1).replace('.', ''), media: Math.round(notas.reduce((s, n) => s + n, 0) / notas.length) }))
+    return { pontos, ehVestibular }
   })()
 
   const evolucaoPorAluno = alunos.map((aluno) => {
@@ -834,12 +1129,32 @@ export default function ProfessorDashboard() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6">
-                  <div className="flex items-center gap-2 mb-4"><TrendingUp className="w-5 h-5 text-blue-700 dark:text-blue-400" /><h3 className="font-bold text-black dark:text-white">Evolução da Média da Turma</h3></div>
-                  {evolucaoMensal.length > 0 ? (
+                  <div className="flex items-center justify-between mb-4 gap-2">
+                    <div className="flex items-center gap-2"><TrendingUp className="w-5 h-5 text-blue-700 dark:text-blue-400" /><h3 className="font-bold text-black dark:text-white">Evolução da Média</h3></div>
+                    <select
+                      value={alunoFiltroDesempenho}
+                      onChange={(e) => setAlunoFiltroDesempenho(e.target.value)}
+                      className="text-xs font-medium text-black dark:text-white border border-gray-300 dark:border-zinc-700 rounded-lg px-2 py-1.5 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[150px]"
+                    >
+                      <option value="todos">Selecione um aluno</option>
+                      {alunos.map((aluno) => (
+                        <option key={aluno.id} value={aluno.id}>{aluno.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {alunoFiltroDesempenho === 'todos' ? (
+                    <p className="text-sm text-gray-400 dark:text-gray-500 py-16 text-center">Selecione um aluno acima para ver a evolução das notas dele.</p>
+                  ) : evolucaoAlunoSelecionado.pontos.length > 0 ? (
                     <ResponsiveContainer width="100%" height={240}>
-                      <LineChart data={evolucaoMensal} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}><CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" className="dark:opacity-10" /><XAxis dataKey="mes" tick={{ fontSize: 11, fill: '#666' }} /><YAxis domain={[0, 1000]} tick={{ fontSize: 11, fill: '#666' }} /><Tooltip formatter={(value) => [`${value}/1000`, 'Média']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} /><Line type="monotone" dataKey="media" stroke="#1d4ed8" strokeWidth={2} dot={{ fill: '#1d4ed8', r: 4 }} /></LineChart>
+                      <LineChart data={evolucaoAlunoSelecionado.pontos} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" className="dark:opacity-10" />
+                        <XAxis dataKey="data" tick={{ fontSize: 11, fill: '#666' }} />
+                        <YAxis domain={[0, evolucaoAlunoSelecionado.ehVestibular ? PONTUACAO_BRUTA_MAXIMA_VESTIBULAR : 1000]} tick={{ fontSize: 11, fill: '#666' }} />
+                        <Tooltip formatter={(value) => [`${value}/${evolucaoAlunoSelecionado.ehVestibular ? PONTUACAO_BRUTA_MAXIMA_VESTIBULAR : 1000}`, 'Nota']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} />
+                        <Line type="monotone" dataKey="valor" stroke="#1d4ed8" strokeWidth={2} dot={{ fill: '#1d4ed8', r: 4 }} />
+                      </LineChart>
                     </ResponsiveContainer>
-                  ) : <p className="text-sm text-gray-400 dark:text-gray-500 py-16 text-center">Nenhuma correção registrada ainda.</p>}
+                  ) : <p className="text-sm text-gray-400 dark:text-gray-500 py-16 text-center">Este aluno ainda não tem correções.</p>}
                 </div>
                 <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6">
                   <div className="flex items-center justify-between mb-4 gap-2">
@@ -855,16 +1170,41 @@ export default function ProfessorDashboard() {
                       ))}
                     </select>
                   </div>
-                  {correcoesParaExibir.length > 0 ? (
-                    <div className="space-y-3">
-                      {[ { label: 'C1 - Norma padrão', valor: mediaCompetenciasExibida.c1 }, { label: 'C2 - Compreensão da proposta', valor: mediaCompetenciasExibida.c2 }, { label: 'C3 - Argumentação', valor: mediaCompetenciasExibida.c3 }, { label: 'C4 - Coesão', valor: mediaCompetenciasExibida.c4 }, { label: 'C5 - Intervenção', valor: mediaCompetenciasExibida.c5 } ].map((c) => (
-                        <div key={c.label}>
-                          <div className="flex items-center justify-between text-sm mb-1"><span className="text-gray-600 dark:text-gray-400">{c.label}</span><span className="font-semibold text-black dark:text-white">{c.valor} / 200</span></div>
-                          <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-2"><div className="bg-blue-700 h-2 rounded-full" style={{ width: `${(c.valor / 200) * 100}%` }} /></div>
+                  {(() => {
+                    const alunoSelecionado = alunoFiltroDesempenho !== 'todos' ? alunos.find(a => a.id === alunoFiltroDesempenho) : null
+                    const ehVestibular = alunoSelecionado?.modalidade === 'vestibular'
+                    const temDados = ehVestibular
+                      ? correcoesParaExibir.some((c) => c.nota_v1 !== null && c.nota_v1 !== undefined)
+                      : correcoesParaExibir.length > 0
+
+                    if (!temDados) {
+                      return <p className="text-sm text-gray-400 dark:text-gray-500 py-16 text-center">{alunoFiltroDesempenho === 'todos' ? 'Nenhuma correção registrada ainda.' : 'Este aluno ainda não tem correções.'}</p>
+                    }
+
+                    if (ehVestibular) {
+                      return (
+                        <div className="space-y-3">
+                          {CRITERIOS_VESTIBULAR.map((crit) => (
+                            <div key={crit.nota}>
+                              <div className="flex items-center justify-between text-sm mb-1"><span className="text-gray-600 dark:text-gray-400">{crit.label}</span><span className="font-semibold text-black dark:text-white">{mediaCriteriosVestibularExibida[crit.nota]} / 3</span></div>
+                              <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-2"><div className="bg-blue-700 h-2 rounded-full" style={{ width: `${(mediaCriteriosVestibularExibida[crit.nota] / 3) * 100}%` }} /></div>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  ) : <p className="text-sm text-gray-400 dark:text-gray-500 py-16 text-center">{alunoFiltroDesempenho === 'todos' ? 'Nenhuma correção registrada ainda.' : 'Este aluno ainda não tem correções.'}</p>}
+                      )
+                    }
+
+                    return (
+                      <div className="space-y-3">
+                        {[ { label: 'C1 - Norma padrão', valor: mediaCompetenciasExibida.c1 }, { label: 'C2 - Compreensão da proposta', valor: mediaCompetenciasExibida.c2 }, { label: 'C3 - Argumentação', valor: mediaCompetenciasExibida.c3 }, { label: 'C4 - Coesão', valor: mediaCompetenciasExibida.c4 }, { label: 'C5 - Intervenção', valor: mediaCompetenciasExibida.c5 } ].map((c) => (
+                          <div key={c.label}>
+                            <div className="flex items-center justify-between text-sm mb-1"><span className="text-gray-600 dark:text-gray-400">{c.label}</span><span className="font-semibold text-black dark:text-white">{c.valor} / 200</span></div>
+                            <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-2"><div className="bg-blue-700 h-2 rounded-full" style={{ width: `${(c.valor / 200) * 100}%` }} /></div>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })()}
                 </div>
               </div>
 
@@ -953,6 +1293,16 @@ export default function ProfessorDashboard() {
                     <div key={aluno.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 flex items-center justify-between">
                       <div><p className="font-semibold text-black dark:text-white">{aluno.name}</p><p className="text-sm text-gray-500 dark:text-gray-400">{aluno.email}</p></div>
                       <div className="flex items-center gap-3">
+                        <select
+                          value={aluno.modalidade || 'enem'}
+                          disabled={salvandoModalidade === aluno.id}
+                          onChange={(e) => handleAtualizarModalidadeAluno(aluno.id, e.target.value as 'enem' | 'vestibular')}
+                          title="Modalidade de estudo — define o modelo de correção e o painel de desempenho deste aluno"
+                          className="text-xs font-semibold text-black dark:text-white border border-gray-300 dark:border-zinc-700 rounded-lg px-2 py-1.5 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                        >
+                          <option value="enem">ENEM</option>
+                          <option value="vestibular">Vestibular</option>
+                        </select>
                         <span className="text-xs text-gray-400 dark:text-gray-500">Desde {new Date(aluno.created_at).toLocaleDateString('pt-BR')}</span>
                         <button onClick={() => handleDeletarAluno(aluno.id)} className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-all" title="Excluir aluno">
                           <Trash2 className="w-4 h-4" />
@@ -1158,7 +1508,7 @@ export default function ProfessorDashboard() {
               {loadingMateriais ? <p className="text-gray-500 dark:text-gray-400">Carregando materiais...</p> : materiais.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhum material cadastrado ainda.</p> : (
                 <div className="space-y-3">
                   {materiais.map((mat) => (
-                    <div key={mat.id} onClick={() => setMaterialSelecionado(mat)} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
+                    <div key={mat.id} onClick={() => { setMaterialSelecionado(mat); setEditandoMaterial(false) }} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
                       <button onClick={(e) => { e.stopPropagation(); handleDeletarMaterial(mat.id) }} className="absolute top-4 right-4 text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 transition-colors p-1" title="Excluir material">
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1181,11 +1531,16 @@ export default function ProfessorDashboard() {
               )}
 
               {materialSelecionado && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => setMaterialSelecionado(null)}>
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => { setMaterialSelecionado(null); setEditandoMaterial(false) }}>
                   <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-start justify-between mb-1">
                       <h3 className="font-bold text-black dark:text-white flex items-center gap-2 pr-4"><BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" /> {materialSelecionado.titulo}</h3>
-                      <button onClick={() => setMaterialSelecionado(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                      <div className="flex items-center gap-1">
+                        {!editandoMaterial && (
+                          <button onClick={handleAbrirEdicaoMaterial} className="text-gray-400 dark:text-gray-500 hover:text-blue-700 dark:hover:text-blue-400 p-1" title="Editar material"><Edit className="w-4 h-4" /></button>
+                        )}
+                        <button onClick={() => { setMaterialSelecionado(null); setEditandoMaterial(false) }} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                      </div>
                     </div>
                     {materialSelecionado.created_at && (
                       <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
@@ -1194,20 +1549,53 @@ export default function ProfessorDashboard() {
                       </div>
                     )}
 
-                    {materialSelecionado.descricao && (
-                      <div className="mt-4">
-                        <h4 className="text-sm font-bold text-black dark:text-white mb-2">Descrição / Instruções</h4>
-                        <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{materialSelecionado.descricao}</div>
-                      </div>
+                    {editandoMaterial ? (
+                      <form onSubmit={handleSalvarEdicaoMaterial} className="mt-4 space-y-4">
+                        {erroEdicaoMaterial && <div className="p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm">{erroEdicaoMaterial}</div>}
+                        <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Título do Material</label><input type="text" required value={formEditarMaterial.titulo} onChange={e => setFormEditarMaterial({ ...formEditarMaterial, titulo: e.target.value })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white" /></div>
+                        <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Descrição / Instruções</label><textarea rows={3} value={formEditarMaterial.descricao} onChange={e => setFormEditarMaterial({ ...formEditarMaterial, descricao: e.target.value })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white" /></div>
+                        <div>
+                          <label className="block text-sm font-medium text-black dark:text-white mb-2">Substituir arquivo (opcional)</label>
+                          {materialSelecionado.arquivo_url && arquivosEdicaoMaterialUpload.length === 0 && <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Arquivo atual será mantido se nenhum novo arquivo for anexado.</p>}
+                          <FileUploadCard files={arquivosEdicaoMaterialUpload} onFilesChange={handleArquivosEdicaoMaterialChange} onFileRemove={handleArquivosEdicaoMaterialRemove} className="shadow-none border-gray-200 dark:border-zinc-700 w-full max-w-full" />
+                        </div>
+                        <div className="flex gap-3">
+                          <button type="button" onClick={() => setEditandoMaterial(false)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
+                          <button type="submit" disabled={salvandoEdicaoMaterial} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-2 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{salvandoEdicaoMaterial ? 'Salvando...' : 'Salvar alterações'}</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        {materialSelecionado.descricao && (
+                          <div className="mt-4">
+                            <h4 className="text-sm font-bold text-black dark:text-white mb-2">Descrição / Instruções</h4>
+                            <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{materialSelecionado.descricao}</div>
+                          </div>
+                        )}
+                      </>
                     )}
 
+                    {!editandoMaterial && (
                     <div className="mt-4">
-                      <h4 className="text-sm font-bold text-black dark:text-white mb-2">Alunos que receberam este material</h4>
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-sm font-bold text-black dark:text-white">Alunos que receberam este material</h4>
+                        <button onClick={handleAbrirGerenciarAlunosMaterial} className="flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                          <Plus className="w-3 h-3" /> Adicionar alunos
+                        </button>
+                      </div>
                       {materialSelecionado.materiais_alunos && materialSelecionado.materiais_alunos.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {materialSelecionado.materiais_alunos.map((v: any, idx: number) => (
-                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-3 py-1.5 rounded-full">
+                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 pl-3 pr-1.5 py-1.5 rounded-full">
                               <Users className="w-3 h-3" /> {alunos.find(a => a.id === v.aluno_id)?.name || 'Aluno'}
+                              <button
+                                onClick={() => handleRemoverAlunoDoMaterial(v.aluno_id)}
+                                disabled={removendoAlunoVinculo === v.aluno_id}
+                                title="Remover aluno deste material"
+                                className="ml-1 text-blue-700 dark:text-blue-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 rounded-full hover:bg-blue-100 dark:hover:bg-blue-900/50 p-0.5 transition-colors"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             </span>
                           ))}
                         </div>
@@ -1215,7 +1603,43 @@ export default function ProfessorDashboard() {
                         <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum aluno vinculado a este material.</p>
                       )}
                     </div>
+                    )}
 
+                    {showGerenciarAlunosMaterial && (
+                      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]" onClick={() => setShowGerenciarAlunosMaterial(false)}>
+                        <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-start justify-between mb-1">
+                            <h3 className="font-bold text-black dark:text-white pr-4">Adicionar alunos a este material</h3>
+                            <button onClick={() => setShowGerenciarAlunosMaterial(false)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                          </div>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">Os alunos que já têm este material não serão afetados. Nenhum material novo será criado — apenas o vínculo dos alunos escolhidos abaixo.</p>
+
+                          {erroGerenciarAlunosMaterial && <div className="p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm mb-4">{erroGerenciarAlunosMaterial}</div>}
+
+                          <div className="bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg p-4 max-h-64 overflow-y-auto space-y-2">
+                            {(() => {
+                              const idsComMaterial = new Set((materialSelecionado.materiais_alunos || []).map((v: any) => v.aluno_id))
+                              const alunosDisponiveis = alunos.filter(a => !idsComMaterial.has(a.id))
+                              return alunosDisponiveis.length === 0 ? (
+                                <p className="text-sm text-gray-400 dark:text-gray-500">Todos os alunos já receberam este material.</p>
+                              ) : alunosDisponiveis.map(aluno => (
+                                <label key={aluno.id} className="flex items-center gap-3 p-2 hover:bg-gray-100 dark:hover:bg-zinc-700 rounded cursor-pointer transition-colors">
+                                  <input type="checkbox" checked={novosAlunosParaMaterial.includes(aluno.id)} onChange={() => toggleNovoAlunoParaMaterial(aluno.id)} className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500 border-gray-300 dark:border-zinc-600" />
+                                  <span className="text-sm text-black dark:text-white font-medium">{aluno.name}</span>
+                                </label>
+                              ))
+                            })()}
+                          </div>
+
+                          <div className="flex gap-3 mt-6">
+                            <button onClick={() => setShowGerenciarAlunosMaterial(false)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
+                            <button onClick={handleAdicionarAlunosAoMaterial} disabled={adicionandoAlunosMaterial || novosAlunosParaMaterial.length === 0} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-2 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{adicionandoAlunosMaterial ? 'Adicionando...' : 'Adicionar'}</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {!editandoMaterial && (
                     <div className="mt-4">
                       <h4 className="text-sm font-bold text-black dark:text-white mb-2">Arquivo</h4>
                       {materialSelecionado.arquivo_url ? (
@@ -1226,10 +1650,13 @@ export default function ProfessorDashboard() {
                         <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum arquivo anexado a este material.</p>
                       )}
                     </div>
+                    )}
 
+                    {!editandoMaterial && (
                     <div className="flex gap-3 mt-6">
-                      <button onClick={() => setMaterialSelecionado(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
+                      <button onClick={() => { setMaterialSelecionado(null); setEditandoMaterial(false) }} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
                     </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1250,6 +1677,15 @@ export default function ProfessorDashboard() {
                   <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Título do Tema</label><input type="text" required value={novoTema.titulo} onChange={(e) => setNovoTema({ ...novoTema, titulo: e.target.value })} className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white" /></div>
                   <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Descricão / Proposta</label><textarea required rows={4} value={novoTema.descricao} onChange={(e) => setNovoTema({ ...novoTema, descricao: e.target.value })} className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white" /></div>
                   <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Prazo de Entrega</label><input type="date" required value={novoTema.prazo} onChange={(e) => setNovoTema({ ...novoTema, prazo: e.target.value })} className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white" /></div>
+                  <div>
+                    <label className="block text-sm font-medium text-black dark:text-white mb-2">Tipo de Redação</label>
+                    <select value={novoTema.tipoRedacao} onChange={(e) => setNovoTema({ ...novoTema, tipoRedacao: e.target.value as 'enem' | 'vestibular' | 'concurso' })} className="w-full px-4 py-3 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white">
+                      <option value="enem">ENEM</option>
+                      <option value="vestibular">Vestibular</option>
+                      <option value="concurso" disabled>Concurso (em breve)</option>
+                    </select>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Define automaticamente o modelo usado na tela de correção deste tema.</p>
+                  </div>
 
                   <div className="border-t border-gray-200 dark:border-zinc-800 pt-4">
                     <label className="block text-sm font-bold text-black dark:text-white mb-2 flex items-center gap-2">Anexar Materiais de Apoio (Opcional)</label>
@@ -1275,7 +1711,7 @@ export default function ProfessorDashboard() {
               {loadingTemas ? <p className="text-gray-500 dark:text-gray-400">Carregando temas...</p> : temas.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhum tema criado ainda.</p> : (
                 <div className="space-y-3">
                   {temas.map((tema: any) => (
-                    <div key={tema.id} onClick={() => setTemaSelecionado(tema)} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
+                    <div key={tema.id} onClick={() => { setTemaSelecionado(tema); setEditandoTema(false) }} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 relative cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-sm transition-all">
                       <div className="flex items-start justify-between">
                         <h3 className="font-semibold text-black dark:text-white pr-16">{tema.titulo}</h3>
                         <div className="flex items-center gap-2 ml-2 absolute top-4 right-4">
@@ -1299,23 +1735,70 @@ export default function ProfessorDashboard() {
               )}
 
               {temaSelecionado && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => setTemaSelecionado(null)}>
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={() => { setTemaSelecionado(null); setEditandoTema(false) }}>
                   <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-start justify-between mb-1">
                       <h3 className="font-bold text-black dark:text-white flex items-center gap-2 pr-4"><BookOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" /> {temaSelecionado.titulo}</h3>
-                      <button onClick={() => setTemaSelecionado(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                      <div className="flex items-center gap-1">
+                        {!editandoTema && (
+                          <button onClick={handleAbrirEdicaoTema} className="text-gray-400 dark:text-gray-500 hover:text-blue-700 dark:hover:text-blue-400 p-1" title="Editar tema"><Edit className="w-4 h-4" /></button>
+                        )}
+                        <button onClick={() => { setTemaSelecionado(null); setEditandoTema(false) }} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white p-1"><X className="w-5 h-5" /></button>
+                      </div>
                     </div>
+                    {!editandoTema && (
                     <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400 mt-2">
                       {temaSelecionado.created_at && <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> Enviado em {new Date(temaSelecionado.created_at).toLocaleDateString('pt-BR')}</span>}
                       {temaSelecionado.created_at && <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {new Date(temaSelecionado.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
                       <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> Prazo: {new Date(temaSelecionado.prazo).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</span>
                     </div>
+                    )}
 
+                    {editandoTema ? (
+                      <form onSubmit={handleSalvarEdicaoTema} className="mt-4 space-y-4">
+                        {erroEdicaoTema && <div className="p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm">{erroEdicaoTema}</div>}
+                        <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Título do Tema</label><input type="text" required value={formEditarTema.titulo} onChange={e => setFormEditarTema({ ...formEditarTema, titulo: e.target.value })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white" /></div>
+                        <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Descrição / Proposta</label><textarea rows={4} value={formEditarTema.descricao} onChange={e => setFormEditarTema({ ...formEditarTema, descricao: e.target.value })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white" /></div>
+                        <div><label className="block text-sm font-medium text-black dark:text-white mb-2">Prazo de Entrega</label><input type="date" required value={formEditarTema.prazo} onChange={e => setFormEditarTema({ ...formEditarTema, prazo: e.target.value })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white" /></div>
+                        <div>
+                          <label className="block text-sm font-medium text-black dark:text-white mb-2">Tipo de Redação</label>
+                          <select value={formEditarTema.tipoRedacao} onChange={e => setFormEditarTema({ ...formEditarTema, tipoRedacao: e.target.value as 'enem' | 'vestibular' | 'concurso' })} className="w-full px-4 py-3 border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg text-black dark:text-white">
+                            <option value="enem">ENEM</option>
+                            <option value="vestibular">Vestibular</option>
+                            <option value="concurso" disabled>Concurso (em breve)</option>
+                          </select>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Atenção: mudar o tipo depois que já existirem correções feitas neste tema não altera as correções já salvas.</p>
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-black dark:text-white mb-2">Materiais de Apoio (imagens, coletânea, PDFs)</label>
+                          {temaSelecionado.temas_anexos && temaSelecionado.temas_anexos.length > 0 && (
+                            <div className="space-y-2 mb-3">
+                              {temaSelecionado.temas_anexos.map((anexo: any, idx: number) => (
+                                <div key={anexo.id || idx} className="flex items-center justify-between gap-2 p-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg">
+                                  <a href={anexo.url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-700 dark:text-blue-400 font-medium hover:underline truncate">📄 {anexo.nome_arquivo || `Anexo ${idx + 1}`}</a>
+                                  <button type="button" onClick={() => handleRemoverAnexoTema(anexo.id)} disabled={removendoAnexoTema === anexo.id} title="Remover este anexo" className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 p-1 shrink-0">
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">Errou a imagem ou o tema errado foi enviado? Remova o anexo acima e/ou envie o arquivo certo abaixo.</p>
+                          <FileUploadCard files={arquivosEdicaoTemaUpload} onFilesChange={handleArquivosEdicaoTemaChange} onFileRemove={handleArquivosEdicaoTemaRemove} className="shadow-none border-gray-200 dark:border-zinc-700 w-full max-w-full" />
+                        </div>
+                        <div className="flex gap-3">
+                          <button type="button" onClick={() => setEditandoTema(false)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Cancelar</button>
+                          <button type="submit" disabled={salvandoEdicaoTema} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-2 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{salvandoEdicaoTema ? 'Salvando...' : 'Salvar alterações'}</button>
+                        </div>
+                      </form>
+                    ) : (
                     <div className="mt-4">
                       <h4 className="text-sm font-bold text-black dark:text-white mb-2">Descrição / Proposta</h4>
                       <div className="p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{temaSelecionado.descricao}</div>
                     </div>
+                    )}
 
+                    {!editandoTema && (
                     <div className="mt-4">
                       <div className="flex items-center justify-between mb-2">
                         <h4 className="text-sm font-bold text-black dark:text-white">Alunos que receberam este tema</h4>
@@ -1326,8 +1809,16 @@ export default function ProfessorDashboard() {
                       {temaSelecionado.temas_alunos && temaSelecionado.temas_alunos.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {temaSelecionado.temas_alunos.map((v: any, idx: number) => (
-                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 px-3 py-1.5 rounded-full">
+                            <span key={idx} className="flex items-center gap-1 text-xs font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 pl-3 pr-1.5 py-1.5 rounded-full">
                               <Users className="w-3 h-3" /> {alunos.find(a => a.id === v.aluno_id)?.name || 'Aluno'}
+                              <button
+                                onClick={() => handleRemoverAlunoDoTema(v.aluno_id)}
+                                disabled={removendoAlunoVinculo === v.aluno_id}
+                                title="Remover aluno deste tema"
+                                className="ml-1 text-blue-700 dark:text-blue-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 rounded-full hover:bg-blue-100 dark:hover:bg-blue-900/50 p-0.5 transition-colors"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             </span>
                           ))}
                         </div>
@@ -1335,7 +1826,9 @@ export default function ProfessorDashboard() {
                         <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum aluno vinculado a este tema.</p>
                       )}
                     </div>
+                    )}
 
+                    {!editandoTema && (
                     <div className="mt-4">
                       <h4 className="text-sm font-bold text-black dark:text-white mb-2">Materiais de Apoio</h4>
                       {temaSelecionado.temas_anexos && temaSelecionado.temas_anexos.length > 0 ? (
@@ -1359,10 +1852,13 @@ export default function ProfessorDashboard() {
                         <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum material de apoio anexado a este tema.</p>
                       )}
                     </div>
+                    )}
 
+                    {!editandoTema && (
                     <div className="flex gap-3 mt-6">
-                      <button onClick={() => setTemaSelecionado(null)} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
+                      <button onClick={() => { setTemaSelecionado(null); setEditandoTema(false) }} className="flex-1 border border-gray-300 dark:border-zinc-700 text-black dark:text-white py-2 rounded-lg font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all">Fechar</button>
                     </div>
+                    )}
 
                     {showGerenciarAlunos && (
                       <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]" onClick={() => setShowGerenciarAlunos(false)}>
@@ -1429,6 +1925,9 @@ export default function ProfessorDashboard() {
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
                   <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
                     <h3 className="font-bold text-black dark:text-white mb-1">{redacaoSelecionada.users?.name} — {redacaoSelecionada.temas?.titulo}</h3>
+                    <span className="inline-block text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-full mb-2">
+                      {redacaoSelecionada.temas?.tipo_redacao === 'vestibular' ? 'Vestibular' : redacaoSelecionada.temas?.tipo_redacao === 'concurso' ? 'Concurso' : 'ENEM'}
+                    </span>
                     {redacaoSelecionada.conteudo_texto && <div className="mt-4 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-black dark:text-white whitespace-pre-wrap max-h-60 overflow-y-auto">{redacaoSelecionada.conteudo_texto}</div>}
                     {redacaoSelecionada.arquivo_url && (
                       <div className="mt-4">
@@ -1438,12 +1937,38 @@ export default function ProfessorDashboard() {
                     {erroCorrecao && <div className="mt-4 p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm">{erroCorrecao}</div>}
 
                     <form onSubmit={handleCorrigir} className="mt-4 space-y-4">
-                      {([ { nota: 'c1' as const, feedback: 'feedbackC1' as const, label: 'Competência 1 — Norma padrão' }, { nota: 'c2' as const, feedback: 'feedbackC2' as const, label: 'Competência 2 — Compreensão' }, { nota: 'c3' as const, feedback: 'feedbackC3' as const, label: 'Competência 3 — Argumentação' }, { nota: 'c4' as const, feedback: 'feedbackC4' as const, label: 'Competência 4 — Coesão textual' }, { nota: 'c5' as const, feedback: 'feedbackC5' as const, label: 'Competência 5 — Intervenção' } ]).map((comp) => (
+                      {redacaoSelecionada.temas?.tipo_redacao === 'vestibular' ? (
+                        CRITERIOS_VESTIBULAR.map((crit) => (
+                          <div key={crit.nota} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-sm font-semibold text-black dark:text-white">{crit.label} <span className="text-xs font-normal text-gray-400 dark:text-gray-500">(peso {crit.peso})</span></label>
+                              <div className="flex items-center gap-2">
+                                <input type="number" min={0} max={3} step={1} required value={notas[crit.nota]} onChange={(e) => setNotas({ ...notas, [crit.nota]: e.target.value })} className="w-16 px-2 py-1 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg text-black dark:text-white text-center focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                                <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">/ 3 · {notas[crit.nota] !== '' ? Number(notas[crit.nota]) * crit.peso : 0}/{crit.peso * 3} pts</span>
+                              </div>
+                            </div>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">{crit.pergunta}</p>
+                            <textarea required rows={2} value={notas[crit.feedback]} onChange={(e) => setNotas({ ...notas, [crit.feedback]: e.target.value })} placeholder="O que o aluno pode melhorar aqui..." className="w-full px-3 py-2 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500" />
+                          </div>
+                        ))
+                      ) : (
+                        ([ { nota: 'c1' as const, feedback: 'feedbackC1' as const, label: 'Competência 1 — Norma padrão' }, { nota: 'c2' as const, feedback: 'feedbackC2' as const, label: 'Competência 2 — Compreensão' }, { nota: 'c3' as const, feedback: 'feedbackC3' as const, label: 'Competência 3 — Argumentação' }, { nota: 'c4' as const, feedback: 'feedbackC4' as const, label: 'Competência 4 — Coesão textual' }, { nota: 'c5' as const, feedback: 'feedbackC5' as const, label: 'Competência 5 — Intervenção' } ]).map((comp) => (
                         <div key={comp.nota} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
                           <div className="flex items-center justify-between mb-2"><label className="text-sm font-semibold text-black dark:text-white">{comp.label}</label><input type="number" min={0} max={200} required value={notas[comp.nota]} onChange={(e) => setNotas({ ...notas, [comp.nota]: e.target.value })} className="w-20 px-2 py-1 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg text-black dark:text-white text-center focus:outline-none focus:ring-2 focus:ring-blue-500" /></div>
                           <textarea required rows={2} value={notas[comp.feedback]} onChange={(e) => setNotas({ ...notas, [comp.feedback]: e.target.value })} placeholder="O que o aluno pode melhorar aqui..." className="w-full px-3 py-2 bg-white dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-black dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500" />
                         </div>
-                      ))}
+                        ))
+                      )}
+                      {redacaoSelecionada.temas?.tipo_redacao === 'vestibular' && (() => {
+                        const notasPorCriterio: Record<string, number> = { v1: Number(notas.v1) || 0, v2: Number(notas.v2) || 0, v3: Number(notas.v3) || 0, v4: Number(notas.v4) || 0 }
+                        const pontuacaoBruta = CRITERIOS_VESTIBULAR.reduce((s, crit) => s + notasPorCriterio[crit.nota] * crit.peso, 0)
+                        const notaFinalPreview = Math.round((pontuacaoBruta / PONTUACAO_BRUTA_MAXIMA_VESTIBULAR) * ESCALA_FINAL_VESTIBULAR)
+                        return (
+                          <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 rounded-lg p-3 text-sm text-blue-800 dark:text-blue-300 font-medium">
+                            Pontuação bruta: {pontuacaoBruta}/{PONTUACAO_BRUTA_MAXIMA_VESTIBULAR} · Nota final: {notaFinalPreview}/{ESCALA_FINAL_VESTIBULAR}
+                          </div>
+                        )
+                      })()}
                       <div>
                         <label className="text-sm font-semibold text-black dark:text-white mb-2 block">Anexar documentos (opcional)</label>
                         <FileUploadCard files={arquivosCorrecaoUpload} onFilesChange={handleArquivosCorrecaoChange} onFileRemove={handleArquivosCorrecaoRemove} className="shadow-none border-gray-200 dark:border-zinc-700 w-full max-w-full" />

@@ -16,10 +16,17 @@ import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Footer } from '@/components/Footer'
 import { useTheme } from 'next-themes'
 
-interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string }
+interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }
 interface TemaAnexo { id: string; tema_id: string; url: string; nome_arquivo?: string; tipo?: string }
 interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string }
-interface Correcao { redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_total: number; feedback_c1: string; feedback_c2: string; feedback_c3: string; feedback_c4: string; feedback_c5: string; correcoes_anexos?: { id: string; url: string; nome_arquivo: string; tipo: string }[] }
+interface Correcao { redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_v1?: number; nota_v2?: number; nota_v3?: number; nota_v4?: number; nota_total: number; feedback_c1: string; feedback_c2: string; feedback_c3: string; feedback_c4: string; feedback_c5: string; feedback_v1?: string; feedback_v2?: string; feedback_v3?: string; feedback_v4?: string; correcoes_anexos?: { id: string; url: string; nome_arquivo: string; tipo: string }[] }
+
+const CRITERIOS_VESTIBULAR = [
+  { nota: 'nota_v1' as const, feedback: 'feedback_v1' as const, label: 'Tema, coletânea e autoria', peso: 3 },
+  { nota: 'nota_v2' as const, feedback: 'feedback_v2' as const, label: 'Gênero e tipo textual', peso: 2 },
+  { nota: 'nota_v3' as const, feedback: 'feedback_v3' as const, label: 'Coesão, coerência e progressão', peso: 3 },
+  { nota: 'nota_v4' as const, feedback: 'feedback_v4' as const, label: 'Convenções da escrita', peso: 2 },
+]
 
 type ModoEnvio = 'texto' | 'foto' | 'pdf'
 // ABA DE MATERIAIS ADICIONADA AQUI
@@ -32,6 +39,7 @@ export default function AlunoDashboard() {
   const [checking, setChecking] = useState(true)
   const [userId, setUserId] = useState('')
   const [userName, setUserName] = useState('')
+  const [modalidadeAluno, setModalidadeAluno] = useState<'enem' | 'vestibular'>('enem')
   const [temas, setTemas] = useState<Tema[]>([])
   const [temaAnexos, setTemaAnexos] = useState<TemaAnexo[]>([])
   const [redacoes, setRedacoes] = useState<Redacao[]>([])
@@ -76,7 +84,7 @@ export default function AlunoDashboard() {
     const checkAccess = async () => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) { router.push('/login'); return }
-      const { data: userData, error: userError } = await supabase.from('users').select('role, name').eq('id', user.id).single()
+      const { data: userData, error: userError } = await supabase.from('users').select('role, name, modalidade').eq('id', user.id).single()
       if (userError || !userData) {
         await supabase.auth.signOut()
         router.push('/login')
@@ -87,6 +95,7 @@ export default function AlunoDashboard() {
       setUserId(user.id)
       await fetchMensalidade(user.id)
       setUserName(userData.name || '')
+      setModalidadeAluno((userData as any).modalidade === 'vestibular' ? 'vestibular' : 'enem')
       setChecking(false)
       fetchTemas(user.id)
       fetchRedacoes(user.id)
@@ -221,19 +230,37 @@ export default function AlunoDashboard() {
   }
 
   const redacoesCorrigidas = redacoes.map((r) => ({ redacao: r, correcao: getCorrecaoPorRedacao(r.id) })).filter((item) => item.correcao).sort((a, b) => new Date(a.redacao.enviado_em).getTime() - new Date(b.redacao.enviado_em).getTime())
-  const dadosGrafico = redacoesCorrigidas.map((item) => {
+  const temCorrecaoVestibular = redacoesCorrigidas.some((item) => item.correcao!.nota_v1 !== null && item.correcao!.nota_v1 !== undefined)
+  const modalidadeEfetiva = temCorrecaoVestibular ? 'vestibular' : modalidadeAluno
+  const redacoesCorrigidasDoTipo = redacoesCorrigidas.filter((item) => modalidadeEfetiva === 'vestibular'
+    ? item.correcao!.nota_v1 !== null && item.correcao!.nota_v1 !== undefined
+    : item.correcao!.nota_c1 !== null && item.correcao!.nota_c1 !== undefined)
+  const dadosGrafico = redacoesCorrigidasDoTipo.map((item) => {
     const tema = getTemaPorId(item.redacao.tema_id)
     return { nome: (tema?.titulo.slice(0, 12) + (tema && tema.titulo.length > 12 ? '...' : '')) || 'Tema', nota: item.correcao!.nota_total, data: item.redacao.enviado_em }
   })
-  const mediaAtual = redacoesCorrigidas.length > 0 ? Math.round(redacoesCorrigidas.reduce((sum, item) => sum + item.correcao!.nota_total, 0) / redacoesCorrigidas.length) : 0
+  const metaPontos = modalidadeEfetiva === 'vestibular' ? 50 : 1000
+  const mediaAtual = redacoesCorrigidasDoTipo.length > 0 ? Math.round(redacoesCorrigidasDoTipo.reduce((sum, item) => sum + item.correcao!.nota_total, 0) / redacoesCorrigidasDoTipo.length) : 0
   const ultimaCorrecao = redacoesCorrigidas[redacoesCorrigidas.length - 1]
-  const mediaCompetencias = redacoesCorrigidas.length > 0 ? {
-    c1: Math.round(redacoesCorrigidas.reduce((s, i) => s + i.correcao!.nota_c1, 0) / redacoesCorrigidas.length),
-    c2: Math.round(redacoesCorrigidas.reduce((s, i) => s + i.correcao!.nota_c2, 0) / redacoesCorrigidas.length),
-    c3: Math.round(redacoesCorrigidas.reduce((s, i) => s + i.correcao!.nota_c3, 0) / redacoesCorrigidas.length),
-    c4: Math.round(redacoesCorrigidas.reduce((s, i) => s + i.correcao!.nota_c4, 0) / redacoesCorrigidas.length),
-    c5: Math.round(redacoesCorrigidas.reduce((s, i) => s + i.correcao!.nota_c5, 0) / redacoesCorrigidas.length),
-  } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  const mediaCompetencias = (() => {
+    const correcoesEnem = redacoesCorrigidas.filter((i) => i.correcao!.nota_c1 !== null && i.correcao!.nota_c1 !== undefined)
+    return correcoesEnem.length > 0 ? {
+      c1: Math.round(correcoesEnem.reduce((s, i) => s + i.correcao!.nota_c1, 0) / correcoesEnem.length),
+      c2: Math.round(correcoesEnem.reduce((s, i) => s + i.correcao!.nota_c2, 0) / correcoesEnem.length),
+      c3: Math.round(correcoesEnem.reduce((s, i) => s + i.correcao!.nota_c3, 0) / correcoesEnem.length),
+      c4: Math.round(correcoesEnem.reduce((s, i) => s + i.correcao!.nota_c4, 0) / correcoesEnem.length),
+      c5: Math.round(correcoesEnem.reduce((s, i) => s + i.correcao!.nota_c5, 0) / correcoesEnem.length),
+    } : { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0 }
+  })()
+  const mediaCriteriosVestibular = (() => {
+    const correcoesVestibular = redacoesCorrigidas.filter((i) => i.correcao!.nota_v1 !== null && i.correcao!.nota_v1 !== undefined)
+    return correcoesVestibular.length > 0 ? {
+      nota_v1: Math.round((correcoesVestibular.reduce((s, i) => s + (i.correcao!.nota_v1 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      nota_v2: Math.round((correcoesVestibular.reduce((s, i) => s + (i.correcao!.nota_v2 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      nota_v3: Math.round((correcoesVestibular.reduce((s, i) => s + (i.correcao!.nota_v3 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+      nota_v4: Math.round((correcoesVestibular.reduce((s, i) => s + (i.correcao!.nota_v4 || 0), 0) / correcoesVestibular.length) * 10) / 10,
+    } : { nota_v1: 0, nota_v2: 0, nota_v3: 0, nota_v4: 0 }
+  })()
   const proximoTema = temas.find((t) => !jaEnviouRedacao(t.id))
 
   const calcularSequencia = () => {
@@ -369,9 +396,9 @@ export default function AlunoDashboard() {
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="font-bold text-black dark:text-white flex items-center gap-2"><Target className="w-4 h-4 text-blue-700 dark:text-blue-400" />Rumo à sua meta</h3>
                   </div>
-                  <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">Meta: 1000 pontos</p>
-                  <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-3 mb-2"><div className="bg-blue-700 h-3 rounded-full transition-all" style={{ width: `${Math.min((mediaAtual / 1000) * 100, 100)}%` }} /></div>
-                  <p className="text-sm text-gray-600 dark:text-gray-400">{mediaAtual > 0 ? `Você já alcançou ${mediaAtual} de 1000 pontos!` : 'Envie sua primeira redação para começar a acompanhar sua evolução.'}</p>
+                  <p className="text-sm text-gray-500 dark:text-gray-400 mb-3">Meta: {metaPontos} pontos</p>
+                  <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-3 mb-2"><div className="bg-blue-700 h-3 rounded-full transition-all" style={{ width: `${Math.min((mediaAtual / metaPontos) * 100, 100)}%` }} /></div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">{mediaAtual > 0 ? `Você já alcançou ${mediaAtual} de ${metaPontos} pontos!` : 'Envie sua primeira redação para começar a acompanhar sua evolução.'}</p>
                 </div>
 
                 <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6">
@@ -389,8 +416,8 @@ export default function AlunoDashboard() {
                       <LineChart data={dadosGrafico} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" className="dark:opacity-10" />
                         <XAxis dataKey="nome" tick={{ fontSize: 11, fill: '#666' }} />
-                        <YAxis domain={[0, 1000]} tick={{ fontSize: 11, fill: '#666' }} />
-                        <Tooltip formatter={(value) => [`${value}/1000`, 'Nota']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} />
+                        <YAxis domain={[0, metaPontos]} tick={{ fontSize: 11, fill: '#666' }} />
+                        <Tooltip formatter={(value) => [`${value}/${metaPontos}`, 'Nota']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} />
                         <Line type="monotone" dataKey="nota" stroke="#1d4ed8" strokeWidth={2} dot={{ fill: '#1d4ed8', r: 4 }} />
                       </LineChart>
                     </ResponsiveContainer>
@@ -399,7 +426,18 @@ export default function AlunoDashboard() {
 
                 <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6">
                   <h3 className="font-bold text-black dark:text-white mb-4">Desempenho por competência</h3>
-                  {redacoesCorrigidas.length > 0 ? (
+                  {redacoesCorrigidasDoTipo.length === 0 ? (
+                    <p className="text-sm text-gray-400 dark:text-gray-500 py-12 text-center">Nenhuma redação corrigida ainda.</p>
+                  ) : modalidadeEfetiva === 'vestibular' ? (
+                    <div className="space-y-3">
+                      {CRITERIOS_VESTIBULAR.map((crit) => (
+                        <div key={crit.nota}>
+                          <div className="flex items-center justify-between text-sm mb-1"><span className="text-gray-600 dark:text-gray-400">{crit.label} <span className="text-xs text-gray-400 dark:text-gray-500">(peso {crit.peso})</span></span><span className="font-semibold text-black dark:text-white">{mediaCriteriosVestibular[crit.nota]} / 3</span></div>
+                          <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-2"><div className="bg-blue-700 h-2 rounded-full" style={{ width: `${(mediaCriteriosVestibular[crit.nota] / 3) * 100}%` }} /></div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
                     <div className="space-y-3">
                       {[ { label: 'C1 - Norma padrão', valor: mediaCompetencias.c1 }, { label: 'C2 - Compreensão da proposta', valor: mediaCompetencias.c2 }, { label: 'C3 - Argumentação', valor: mediaCompetencias.c3 }, { label: 'C4 - Coesão textual', valor: mediaCompetencias.c4 }, { label: 'C5 - Proposta de intervenção', valor: mediaCompetencias.c5 } ].map((c) => (
                         <div key={c.label}>
@@ -408,7 +446,7 @@ export default function AlunoDashboard() {
                         </div>
                       ))}
                     </div>
-                  ) : <p className="text-sm text-gray-400 dark:text-gray-500 py-12 text-center">Nenhuma redação corrigida ainda.</p>}
+                  )}
                 </div>
               </div>
 
@@ -469,7 +507,7 @@ export default function AlunoDashboard() {
                         )}
                         {enviado ? (
                           correcao ? (
-                            <button onClick={() => setCorrecaoVisualizada(correcao)} className="mt-3 flex items-center gap-2 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline"><FileText className="w-4 h-4" />Corrigida — Nota: {correcao.nota_total}/1000 (ver detalhes)</button>
+                            <button onClick={() => setCorrecaoVisualizada(correcao)} className="mt-3 flex items-center gap-2 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline"><FileText className="w-4 h-4" />Corrigida — Nota: {correcao.nota_total}/{correcao.nota_c1 !== null && correcao.nota_c1 !== undefined ? "1000" : "50"} (ver detalhes)</button>
                           ) : (
                             <div className="mt-3 flex items-center gap-2 text-sm text-green-600 dark:text-green-400 font-medium"><FileText className="w-4 h-4" />Redação enviada — aguardando correção</div>
                           )
@@ -496,7 +534,7 @@ export default function AlunoDashboard() {
                     <div key={redacao.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
                       <div className="flex items-center justify-between">
                         <div><p className="font-semibold text-black dark:text-white">{tema?.titulo}</p><p className="text-xs text-gray-400 dark:text-gray-500">Enviada em {new Date(redacao.enviado_em).toLocaleDateString('pt-BR')}</p></div>
-                        {correcao ? <button onClick={() => setCorrecaoVisualizada(correcao)} className="text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">{correcao.nota_total}/1000 — ver correção</button> : <span className="text-sm text-gray-400 dark:text-gray-500">Aguardando correção</span>}
+                        {correcao ? <button onClick={() => setCorrecaoVisualizada(correcao)} className="text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">{correcao.nota_total}/{correcao.nota_c1 !== null && correcao.nota_c1 !== undefined ? "1000" : "50"} — ver correção</button> : <span className="text-sm text-gray-400 dark:text-gray-500">Aguardando correção</span>}
                       </div>
                     </div>
                   )
@@ -515,8 +553,8 @@ export default function AlunoDashboard() {
                     <LineChart data={dadosGrafico}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" className="dark:opacity-10" />
                       <XAxis dataKey="nome" tick={{ fontSize: 11, fill: '#666' }} />
-                      <YAxis domain={[0, 1000]} tick={{ fontSize: 11, fill: '#666' }} />
-                      <Tooltip formatter={(value) => [`${value}/1000`, 'Nota']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} />
+                      <YAxis domain={[0, metaPontos]} tick={{ fontSize: 11, fill: '#666' }} />
+                      <Tooltip formatter={(value) => [`${value}/${metaPontos}`, 'Nota']} contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }} />
                       <Line type="monotone" dataKey="nota" stroke="#1d4ed8" strokeWidth={2} dot={{ fill: '#1d4ed8', r: 4 }} />
                     </LineChart>
                   </ResponsiveContainer>
@@ -525,7 +563,18 @@ export default function AlunoDashboard() {
 
               <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-6">
                 <h3 className="font-bold text-black dark:text-white mb-4">Média por competência</h3>
-                {redacoesCorrigidas.length > 0 ? (
+                {redacoesCorrigidasDoTipo.length === 0 ? (
+                  <p className="text-sm text-gray-400 dark:text-gray-500 py-12 text-center">Nenhuma redação corrigida ainda.</p>
+                ) : modalidadeEfetiva === 'vestibular' ? (
+                  <div className="space-y-3">
+                    {CRITERIOS_VESTIBULAR.map((crit) => (
+                      <div key={crit.nota}>
+                        <div className="flex items-center justify-between text-sm mb-1"><span className="text-gray-600 dark:text-gray-400">{crit.label} <span className="text-xs text-gray-400 dark:text-gray-500">(peso {crit.peso})</span></span><span className="font-semibold text-black dark:text-white">{mediaCriteriosVestibular[crit.nota]} / 3</span></div>
+                        <div className="w-full bg-gray-100 dark:bg-zinc-800 rounded-full h-2"><div className="bg-blue-700 h-2 rounded-full" style={{ width: `${(mediaCriteriosVestibular[crit.nota] / 3) * 100}%` }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
                   <div className="space-y-3">
                     {[ { label: 'C1 - Norma padrão', valor: mediaCompetencias.c1 }, { label: 'C2 - Compreensão da proposta', valor: mediaCompetencias.c2 }, { label: 'C3 - Argumentação', valor: mediaCompetencias.c3 }, { label: 'C4 - Coesão textual', valor: mediaCompetencias.c4 }, { label: 'C5 - Proposta de intervenção', valor: mediaCompetencias.c5 } ].map((c) => (
                       <div key={c.label}>
@@ -534,7 +583,7 @@ export default function AlunoDashboard() {
                       </div>
                     ))}
                   </div>
-                ) : <p className="text-sm text-gray-400 dark:text-gray-500 py-12 text-center">Nenhuma redação corrigida ainda.</p>}
+                )}
               </div>
             </div>
           )}
@@ -571,16 +620,30 @@ export default function AlunoDashboard() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-black dark:text-white text-lg">Nota Total: {correcaoVisualizada.nota_total}/1000</h3>
+              <h3 className="font-bold text-black dark:text-white text-lg">
+                Nota Total: {correcaoVisualizada.nota_total}/{correcaoVisualizada.nota_c1 !== null && correcaoVisualizada.nota_c1 !== undefined ? '1000' : '50'}
+              </h3>
               <button onClick={() => setCorrecaoVisualizada(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white">✕</button>
             </div>
             <div className="space-y-3">
-              {[ { nota: correcaoVisualizada.nota_c1, feedback: correcaoVisualizada.feedback_c1, label: 'C1 — Norma padrão' }, { nota: correcaoVisualizada.nota_c2, feedback: correcaoVisualizada.feedback_c2, label: 'C2 — Compreensão da proposta' }, { nota: correcaoVisualizada.nota_c3, feedback: correcaoVisualizada.feedback_c3, label: 'C3 — Argumentação' }, { nota: correcaoVisualizada.nota_c4, feedback: correcaoVisualizada.nota_c4, label: 'C4 — Coesão textual' }, { nota: correcaoVisualizada.nota_c5, feedback: correcaoVisualizada.feedback_c5, label: 'C5 — Intervenção' } ].map((comp, i) => (
+              {correcaoVisualizada.nota_c1 === null || correcaoVisualizada.nota_c1 === undefined ? (
+                CRITERIOS_VESTIBULAR.map((crit, i) => (
+                  <div key={i} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
+                    <div className="flex items-center justify-between mb-1">
+                      <p className="text-sm font-semibold text-black dark:text-white">{crit.label} <span className="text-xs font-normal text-gray-400 dark:text-gray-500">(peso {crit.peso})</span></p>
+                      <span className="text-sm font-bold text-blue-700 dark:text-blue-400">{(correcaoVisualizada as any)[crit.nota]}/3 · {((correcaoVisualizada as any)[crit.nota] || 0) * crit.peso}/{crit.peso * 3} pts</span>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400">{correcaoVisualizada[crit.feedback]}</p>
+                  </div>
+                ))
+              ) : (
+                [ { nota: correcaoVisualizada.nota_c1, feedback: correcaoVisualizada.feedback_c1, label: 'C1 — Norma padrão' }, { nota: correcaoVisualizada.nota_c2, feedback: correcaoVisualizada.feedback_c2, label: 'C2 — Compreensão da proposta' }, { nota: correcaoVisualizada.nota_c3, feedback: correcaoVisualizada.feedback_c3, label: 'C3 — Argumentação' }, { nota: correcaoVisualizada.nota_c4, feedback: correcaoVisualizada.feedback_c4, label: 'C4 — Coesão textual' }, { nota: correcaoVisualizada.nota_c5, feedback: correcaoVisualizada.feedback_c5, label: 'C5 — Intervenção' } ].map((comp, i) => (
                 <div key={i} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
                   <div className="flex items-center justify-between mb-1"><p className="text-sm font-semibold text-black dark:text-white">{comp.label}</p><span className="text-sm font-bold text-blue-700 dark:text-blue-400">{comp.nota}/200</span></div>
                   <p className="text-sm text-gray-600 dark:text-gray-400">{comp.feedback}</p>
                 </div>
-              ))}
+                ))
+              )}
             </div>
             {correcaoVisualizada.correcoes_anexos && correcaoVisualizada.correcoes_anexos.length > 0 && (
               <div className="mt-4 space-y-2">
