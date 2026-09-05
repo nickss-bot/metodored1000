@@ -21,7 +21,15 @@ type Tab = 'dashboard' | 'alunos' | 'temas' | 'correcoes' | 'pagamentos' | 'aula
 interface Aluno { id: string; name: string; email: string; created_at: string; modalidade?: 'enem' | 'vestibular' }
 interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }
 interface Redacao { id: string; tema_id: string; aluno_id: string; conteudo_texto: string | null; arquivo_url: string | null; status: string; enviado_em: string; temas?: { titulo: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }; users?: { name: string } }
-interface Correcao { id: string; redacao_id: string; nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number; nota_v1?: number; nota_v2?: number; nota_v3?: number; nota_v4?: number; nota_total: number; corrigido_em: string }
+interface Correcao {
+  id: string; redacao_id: string
+  nota_c1: number; nota_c2: number; nota_c3: number; nota_c4: number; nota_c5: number
+  nota_v1?: number; nota_v2?: number; nota_v3?: number; nota_v4?: number
+  nota_total: number; corrigido_em: string
+  feedback_c1?: string; feedback_c2?: string; feedback_c3?: string; feedback_c4?: string; feedback_c5?: string
+  feedback_v1?: string; feedback_v2?: string; feedback_v3?: string; feedback_v4?: string
+  correcoes_anexos?: { id: string; url: string; nome_arquivo: string; tipo: string }[]
+}
 
 const STATUS_COLORS: Record<string, string> = { corrigida: '#1d4ed8', aguardando: '#f59e0b', rascunho: '#9ca3af' }
 const STATUS_LABELS: Record<string, string> = { corrigida: 'Corrigidas', aguardando: 'Aguardando correção', rascunho: 'Rascunhos' }
@@ -73,6 +81,9 @@ export default function ProfessorDashboard() {
   const [notas, setNotas] = useState(NOTAS_VAZIAS)
   const [corrigindo, setCorrigindo] = useState(false)
   const [erroCorrecao, setErroCorrecao] = useState('')
+  const [subTabCorrecoes, setSubTabCorrecoes] = useState<'pendentes' | 'historico'>('pendentes')
+  const [filtroAlunoHistorico, setFiltroAlunoHistorico] = useState('')
+  const [correcaoHistoricoAberta, setCorrecaoHistoricoAberta] = useState<{ correcao: Correcao; redacao: Redacao } | null>(null)
 
   const [mensalidades, setMensalidades] = useState<any[]>([])
   const [loadingMensalidades, setLoadingMensalidades] = useState(true)
@@ -1026,6 +1037,13 @@ export default function ProfessorDashboard() {
     return [...envios, ...correcoesFeitas].sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime()).slice(0, 5)
   })()
 
+  const historicoCorrecoes = todasCorrecoes
+    .filter((c) => c.corrigido_em)
+    .map((c) => ({ correcao: c, redacao: todasRedacoes.find((r) => r.id === c.redacao_id) }))
+    .filter((item): item is { correcao: Correcao; redacao: Redacao } => !!item.redacao)
+    .filter((item) => filtroAlunoHistorico === '' || item.redacao.aluno_id === filtroAlunoHistorico)
+    .sort((a, b) => new Date(b.correcao.corrigido_em).getTime() - new Date(a.correcao.corrigido_em).getTime())
+
   const formatarTempoRelativo = (dataISO: string) => {
     const diffMs = new Date().getTime() - new Date(dataISO).getTime()
     const diffHoras = Math.floor(diffMs / (1000 * 60 * 60))
@@ -1901,23 +1919,64 @@ export default function ProfessorDashboard() {
           
           {activeTab === 'correcoes' && (
             <div>
-              <h2 className="text-lg font-bold text-black dark:text-white mb-4">Redações Pendentes</h2>
-              {loadingRedacoes ? <p className="text-gray-500 dark:text-gray-400">Carregando redações...</p> : redacoesPendentes.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhuma redação pendente de correção.</p> : (
-                <div className="space-y-3">
-                  {redacoesPendentes.map((redacao) => (
-                    <div key={redacao.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
-                      <div className="flex items-start justify-between">
-                        <div><p className="font-semibold text-black dark:text-white">{redacao.users?.name}</p><p className="text-sm text-gray-500 dark:text-gray-400">{redacao.temas?.titulo}</p></div>
-                        <div className="flex items-center gap-2 ml-2">
-                          <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">{new Date(redacao.enviado_em).toLocaleDateString('pt-BR')}</span>
-                          <button onClick={() => handleDeletarRedacaoPendente(redacao.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1" title="Excluir registro">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+              <div className="flex gap-2 mb-5 border-b border-gray-200 dark:border-zinc-800">
+                <button onClick={() => setSubTabCorrecoes('pendentes')} className={`px-4 py-2 text-sm font-semibold border-b-2 transition-all ${subTabCorrecoes === 'pendentes' ? 'border-black dark:border-white text-black dark:text-white' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-black dark:hover:text-white'}`}>Pendentes</button>
+                <button onClick={() => setSubTabCorrecoes('historico')} className={`px-4 py-2 text-sm font-semibold border-b-2 transition-all ${subTabCorrecoes === 'historico' ? 'border-black dark:border-white text-black dark:text-white' : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-black dark:hover:text-white'}`}>Histórico</button>
+              </div>
+
+              {subTabCorrecoes === 'pendentes' && (
+                <div>
+                  <h2 className="text-lg font-bold text-black dark:text-white mb-4">Redações Pendentes</h2>
+                  {loadingRedacoes ? <p className="text-gray-500 dark:text-gray-400">Carregando redações...</p> : redacoesPendentes.length === 0 ? <p className="text-gray-500 dark:text-gray-400">Nenhuma redação pendente de correção.</p> : (
+                    <div className="space-y-3">
+                      {redacoesPendentes.map((redacao) => (
+                        <div key={redacao.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4">
+                          <div className="flex items-start justify-between">
+                            <div><p className="font-semibold text-black dark:text-white">{redacao.users?.name}</p><p className="text-sm text-gray-500 dark:text-gray-400">{redacao.temas?.titulo}</p></div>
+                            <div className="flex items-center gap-2 ml-2">
+                              <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">{new Date(redacao.enviado_em).toLocaleDateString('pt-BR')}</span>
+                              <button onClick={() => handleDeletarRedacaoPendente(redacao.id)} className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1" title="Excluir registro">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                          <button onClick={() => setRedacaoSelecionada(redacao)} className="mt-3 bg-black dark:bg-white text-white dark:text-black px-4 py-2 rounded-lg text-sm font-semibold hover:bg-black/90 dark:hover:bg-gray-200 transition-all">Corrigir</button>
                         </div>
-                      </div>
-                      <button onClick={() => setRedacaoSelecionada(redacao)} className="mt-3 bg-black dark:bg-white text-white dark:text-black px-4 py-2 rounded-lg text-sm font-semibold hover:bg-black/90 dark:hover:bg-gray-200 transition-all">Corrigir</button>
+                      ))}
                     </div>
-                  ))}
+                  )}
+                </div>
+              )}
+
+              {subTabCorrecoes === 'historico' && (
+                <div>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
+                    <h2 className="text-lg font-bold text-black dark:text-white">Histórico de Correções</h2>
+                    <select value={filtroAlunoHistorico} onChange={(e) => setFiltroAlunoHistorico(e.target.value)} className="sm:ml-auto px-3 py-2 bg-white dark:bg-zinc-900 border border-gray-300 dark:border-zinc-700 rounded-lg text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                      <option value="">Todos os alunos</option>
+                      {alunos.map((aluno) => <option key={aluno.id} value={aluno.id}>{aluno.name}</option>)}
+                    </select>
+                  </div>
+
+                  {historicoCorrecoes.length === 0 ? (
+                    <p className="text-gray-500 dark:text-gray-400">Nenhuma correção encontrada.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {historicoCorrecoes.map(({ correcao, redacao }) => (
+                        <div key={correcao.id} className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-black dark:text-white truncate">{redacao.users?.name}</p>
+                            <p className="text-sm text-gray-500 dark:text-gray-400 truncate">{redacao.temas?.titulo}</p>
+                            <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Corrigida em {new Date(correcao.corrigido_em).toLocaleDateString('pt-BR')}</p>
+                          </div>
+                          <div className="flex items-center gap-3 flex-shrink-0">
+                            <span className="text-lg font-bold text-blue-700 dark:text-blue-400">{correcao.nota_total}/{correcao.nota_c1 !== null && correcao.nota_c1 !== undefined ? '1000' : '50'}</span>
+                            <button onClick={() => setCorrecaoHistoricoAberta({ correcao, redacao })} className="border border-gray-300 dark:border-zinc-700 text-black dark:text-white px-3 py-1.5 rounded-lg text-sm font-semibold hover:bg-gray-50 dark:hover:bg-zinc-800 transition-all whitespace-nowrap">Ver correção</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1978,6 +2037,55 @@ export default function ProfessorDashboard() {
                         <button type="submit" disabled={corrigindo} className="flex-1 bg-black dark:bg-white text-white dark:text-black py-3 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 disabled:opacity-50 transition-all">{corrigindo ? 'Salvando...' : 'Salvar Correção'}</button>
                       </div>
                     </form>
+                  </div>
+                </div>
+              )}
+
+              {correcaoHistoricoAberta && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+                  <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+                    <div className="flex items-center justify-between mb-1">
+                      <h3 className="font-bold text-black dark:text-white text-lg">{correcaoHistoricoAberta.redacao.users?.name}</h3>
+                      <button onClick={() => setCorrecaoHistoricoAberta(null)} className="text-gray-400 dark:text-gray-500 hover:text-black dark:hover:text-white">✕</button>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{correcaoHistoricoAberta.redacao.temas?.titulo}</p>
+                    <p className="text-xs text-gray-400 dark:text-gray-500 mb-4">Corrigida em {new Date(correcaoHistoricoAberta.correcao.corrigido_em).toLocaleDateString('pt-BR')}</p>
+                    <p className="font-bold text-blue-700 dark:text-blue-400 mb-4">
+                      Nota Total: {correcaoHistoricoAberta.correcao.nota_total}/{correcaoHistoricoAberta.correcao.nota_c1 !== null && correcaoHistoricoAberta.correcao.nota_c1 !== undefined ? '1000' : '50'}
+                    </p>
+
+                    <div className="space-y-3">
+                      {correcaoHistoricoAberta.correcao.nota_c1 === null || correcaoHistoricoAberta.correcao.nota_c1 === undefined ? (
+                        CRITERIOS_VESTIBULAR.map((crit, i) => (
+                          <div key={i} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
+                            <div className="flex items-center justify-between mb-1">
+                              <p className="text-sm font-semibold text-black dark:text-white">{crit.label} <span className="text-xs font-normal text-gray-400 dark:text-gray-500">(peso {crit.peso})</span></p>
+                              <span className="text-sm font-bold text-blue-700 dark:text-blue-400">{(correcaoHistoricoAberta.correcao as any)[crit.nota]}/3 · {((correcaoHistoricoAberta.correcao as any)[crit.nota] || 0) * crit.peso}/{crit.peso * 3} pts</span>
+                            </div>
+                            <p className="text-sm text-gray-600 dark:text-gray-400">{(correcaoHistoricoAberta.correcao as any)[`feedback_${crit.nota}`]}</p>
+                          </div>
+                        ))
+                      ) : (
+                        [ { nota: correcaoHistoricoAberta.correcao.nota_c1, feedback: correcaoHistoricoAberta.correcao.feedback_c1, label: 'C1 — Norma padrão' }, { nota: correcaoHistoricoAberta.correcao.nota_c2, feedback: correcaoHistoricoAberta.correcao.feedback_c2, label: 'C2 — Compreensão da proposta' }, { nota: correcaoHistoricoAberta.correcao.nota_c3, feedback: correcaoHistoricoAberta.correcao.feedback_c3, label: 'C3 — Argumentação' }, { nota: correcaoHistoricoAberta.correcao.nota_c4, feedback: correcaoHistoricoAberta.correcao.feedback_c4, label: 'C4 — Coesão textual' }, { nota: correcaoHistoricoAberta.correcao.nota_c5, feedback: correcaoHistoricoAberta.correcao.feedback_c5, label: 'C5 — Intervenção' } ].map((comp, i) => (
+                          <div key={i} className="border border-gray-200 dark:border-zinc-800 rounded-lg p-3">
+                            <div className="flex items-center justify-between mb-1"><p className="text-sm font-semibold text-black dark:text-white">{comp.label}</p><span className="text-sm font-bold text-blue-700 dark:text-blue-400">{comp.nota}/200</span></div>
+                            <p className="text-sm text-gray-600 dark:text-gray-400">{comp.feedback}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {correcaoHistoricoAberta.correcao.correcoes_anexos && correcaoHistoricoAberta.correcao.correcoes_anexos.length > 0 && (
+                      <div className="mt-4 space-y-2">
+                        <p className="text-sm font-semibold text-black dark:text-white">Documentos anexados</p>
+                        {correcaoHistoricoAberta.correcao.correcoes_anexos.map((anexo) => (
+                          <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                            📄 {anexo.nome_arquivo}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    <button onClick={() => setCorrecaoHistoricoAberta(null)} className="w-full mt-4 bg-black dark:bg-white text-white dark:text-black py-3 rounded-lg font-semibold hover:bg-black/90 dark:hover:bg-gray-200 transition-all">Fechar</button>
                   </div>
                 </div>
               )}
