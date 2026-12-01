@@ -7,6 +7,37 @@ import { supabase } from '@/lib/supabase'
 import Link from 'next/link'
 import { Mail, Lock, User, Eye, EyeOff, ArrowRight } from 'lucide-react'
 
+// Erros 502/503/504 do Supabase Auth chegam com message "{}" (o supabase-js
+// serializa o objeto Response). Isso costuma ser timeout no envio do e-mail
+// de confirmação (SMTP) ou em trigger lento no banco.
+function traduzirErroCadastro(err: any): string {
+  const status: number | undefined = err?.status
+  const msg: string = typeof err?.message === 'string' ? err.message : ''
+
+  if (status && [502, 503, 504].includes(status)) {
+    return 'O servidor demorou para responder ao criar a conta (provavelmente no envio do e-mail de confirmação). Verifique sua caixa de entrada ou tente novamente em alguns minutos.'
+  }
+  if (/already registered|already exists/i.test(msg)) {
+    return 'Este e-mail já está cadastrado.'
+  }
+  if (/rate limit/i.test(msg) || status === 429) {
+    return 'Muitas tentativas de cadastro. Aguarde alguns minutos e tente novamente.'
+  }
+  if (/error sending confirmation email/i.test(msg)) {
+    return 'Não foi possível enviar o e-mail de confirmação. Tente novamente mais tarde.'
+  }
+  if (/database error saving new user/i.test(msg)) {
+    return 'Erro ao salvar o usuário no banco de dados. Tente novamente mais tarde.'
+  }
+  if (/password should be at least/i.test(msg)) {
+    return 'A senha deve ter no mínimo 6 caracteres.'
+  }
+  if (!msg || msg === '{}') {
+    return `Erro inesperado ao criar a conta${status ? ` (código ${status})` : ''}. Tente novamente.`
+  }
+  return msg
+}
+
 export default function Cadastro() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
@@ -60,7 +91,8 @@ export default function Cadastro() {
       alert('Cadastro realizado com sucesso! Verifique seu e-mail.')
       router.push('/login')
     } catch (err: any) {
-      setError(err.message)
+      console.error('Erro no cadastro:', err)
+      setError(traduzirErroCadastro(err))
     } finally {
       setLoading(false)
     }
