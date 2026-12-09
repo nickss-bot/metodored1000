@@ -15,6 +15,7 @@ import { FileUploadCard, UploadedFile } from '@/components/ui/file-upload-card'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Footer } from '@/components/Footer'
 import { useTheme } from 'next-themes'
+import { ArquivoImagem, ArquivoLink } from '@/components/Arquivo'
 
 type Tab = 'dashboard' | 'alunos' | 'temas' | 'correcoes' | 'pagamentos' | 'aulas' | 'materiais'
 
@@ -739,34 +740,18 @@ export default function ProfessorDashboard() {
     if (!confirm('Tem certeza de que deseja excluir este registro? Esta ação não poderá ser desfeita.')) return
 
     try {
-      const redacoesDoAluno = todasRedacoes.filter((r) => r.aluno_id === alunoId)
-      const redacaoIds = redacoesDoAluno.map((r) => r.id)
+      const redacaoIds = todasRedacoes.filter((r) => r.aluno_id === alunoId).map((r) => r.id)
 
-      if (redacaoIds.length > 0) {
-        await supabase.from('correcoes').delete().in('redacao_id', redacaoIds)
-        await supabase.from('redacoes').delete().in('id', redacaoIds)
-      }
-
-      await supabase.from('mensalidades').delete().eq('aluno_id', alunoId)
-      await supabase.from('aulas').delete().eq('aluno_id', alunoId)
-      await supabase.from('materiais_alunos').delete().eq('aluno_id', alunoId)
-      await supabase.from('temas_alunos').delete().eq('aluno_id', alunoId)
-
-      // Apaga o usuário ENQUANTO o vínculo com o professor ainda existe,
-      // para que a política de RLS consiga validar que esse aluno é
-      // realmente do professor logado antes de autorizar a exclusão.
-      const { data: usuarioDeletado, error } = await supabase.from('users').delete().eq('id', alunoId).select()
+      // A função excluir_aluno (no banco) confere se o aluno é seu, apaga o
+      // cadastro — redações, correções, aulas, mensalidade e vínculos vão
+      // junto em cascata — e também a conta de login (auth.users). Assim o
+      // e-mail fica livre para um novo cadastro.
+      const { error } = await supabase.rpc('excluir_aluno', { p_aluno_id: alunoId })
       if (error) throw error
-      if (!usuarioDeletado || usuarioDeletado.length === 0) {
-        throw new Error('O cadastro do aluno não foi removido da tabela "users". Verifique as permissões (RLS) de DELETE nessa tabela no Supabase.')
-      }
-
-      // Só então remove o vínculo (pode já ter sido removido em cascata
-      // pela exclusão acima, dependendo da constraint; isso é seguro).
-      await supabase.from('professor_aluno').delete().eq('aluno_id', alunoId)
 
       setAlunos(prev => prev.filter(a => a.id !== alunoId))
       setTodasRedacoes(prev => prev.filter(r => r.aluno_id !== alunoId))
+      setRedacoesPendentes(prev => prev.filter(r => r.aluno_id !== alunoId))
       setTodasCorrecoes(prev => prev.filter(c => !redacaoIds.includes(c.redacao_id)))
       setMensalidades(prev => prev.filter(m => m.aluno_id !== alunoId))
       setAulas(prev => prev.filter(a => a.aluno_id !== alunoId))
@@ -1462,14 +1447,13 @@ export default function ProfessorDashboard() {
                             const isImagem = anexo.tipo?.startsWith('image/') || anexo.url?.match(/\.(jpg|jpeg|png|webp|gif)$/i)
                             const nomeArquivo = anexo.nome_arquivo || `Anexo ${idx + 1}`
                             return isImagem ? (
-                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="block">
-                                <img src={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2" />
+                              <ArquivoImagem key={anexo.id || idx} url={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2">
                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{nomeArquivo}</p>
-                              </a>
+                              </ArquivoImagem>
                             ) : (
-                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                              <ArquivoLink key={anexo.id || idx} url={anexo.url} className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                                 📄 {nomeArquivo} — Visualizar / Baixar
-                              </a>
+                              </ArquivoLink>
                             )
                           })}
                         </div>
@@ -1661,9 +1645,9 @@ export default function ProfessorDashboard() {
                     <div className="mt-4">
                       <h4 className="text-sm font-bold text-black dark:text-white mb-2">Arquivo</h4>
                       {materialSelecionado.arquivo_url ? (
-                        <a href={materialSelecionado.arquivo_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                        <ArquivoLink url={materialSelecionado.arquivo_url} className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                           📄 Visualizar / Baixar Arquivo
-                        </a>
+                        </ArquivoLink>
                       ) : (
                         <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum arquivo anexado a este material.</p>
                       )}
@@ -1793,7 +1777,7 @@ export default function ProfessorDashboard() {
                             <div className="space-y-2 mb-3">
                               {temaSelecionado.temas_anexos.map((anexo: any, idx: number) => (
                                 <div key={anexo.id || idx} className="flex items-center justify-between gap-2 p-2 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg">
-                                  <a href={anexo.url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-700 dark:text-blue-400 font-medium hover:underline truncate">📄 {anexo.nome_arquivo || `Anexo ${idx + 1}`}</a>
+                                  <ArquivoLink url={anexo.url} className="text-sm text-blue-700 dark:text-blue-400 font-medium hover:underline truncate">📄 {anexo.nome_arquivo || `Anexo ${idx + 1}`}</ArquivoLink>
                                   <button type="button" onClick={() => handleRemoverAnexoTema(anexo.id)} disabled={removendoAnexoTema === anexo.id} title="Remover este anexo" className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 p-1 shrink-0">
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -1855,14 +1839,13 @@ export default function ProfessorDashboard() {
                             const isImagem = anexo.tipo?.startsWith('image/') || anexo.url?.match(/\.(jpg|jpeg|png|webp|gif)$/i)
                             const nomeArquivo = anexo.nome_arquivo || `Anexo ${idx + 1}`
                             return isImagem ? (
-                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="block">
-                                <img src={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2" />
+                              <ArquivoImagem key={anexo.id || idx} url={anexo.url} alt={nomeArquivo} className="w-full rounded-lg border border-gray-200 dark:border-zinc-800 mb-2">
                                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{nomeArquivo}</p>
-                              </a>
+                              </ArquivoImagem>
                             ) : (
-                              <a key={anexo.id || idx} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                              <ArquivoLink key={anexo.id || idx} url={anexo.url} className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                                 📄 {nomeArquivo} — Visualizar / Baixar
-                              </a>
+                              </ArquivoLink>
                             )
                           })}
                         </div>
@@ -1990,7 +1973,7 @@ export default function ProfessorDashboard() {
                     {redacaoSelecionada.conteudo_texto && <div className="mt-4 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-black dark:text-white whitespace-pre-wrap max-h-60 overflow-y-auto">{redacaoSelecionada.conteudo_texto}</div>}
                     {redacaoSelecionada.arquivo_url && (
                       <div className="mt-4">
-                        {redacaoSelecionada.arquivo_url.match(/\.(jpg|jpeg|png|webp)$/i) ? <img src={redacaoSelecionada.arquivo_url} alt="Redação" className="w-full rounded-lg border border-gray-200 dark:border-zinc-800" /> : <a href={redacaoSelecionada.arquivo_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">📄 Abrir arquivo PDF enviado</a>}
+                        {redacaoSelecionada.arquivo_url.match(/\.(jpg|jpeg|png|webp)$/i) ? <ArquivoImagem url={redacaoSelecionada.arquivo_url} alt="Redação" className="w-full rounded-lg border border-gray-200 dark:border-zinc-800" /> : <ArquivoLink url={redacaoSelecionada.arquivo_url} className="flex items-center gap-2 p-4 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">📄 Abrir arquivo PDF enviado</ArquivoLink>}
                       </div>
                     )}
                     {erroCorrecao && <div className="mt-4 p-3 bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-400 rounded-lg text-sm">{erroCorrecao}</div>}
@@ -2079,9 +2062,9 @@ export default function ProfessorDashboard() {
                       <div className="mt-4 space-y-2">
                         <p className="text-sm font-semibold text-black dark:text-white">Documentos anexados</p>
                         {correcaoHistoricoAberta.correcao.correcoes_anexos.map((anexo) => (
-                          <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                          <ArquivoLink key={anexo.id} url={anexo.url} className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                             📄 {anexo.nome_arquivo}
-                          </a>
+                          </ArquivoLink>
                         ))}
                       </div>
                     )}
