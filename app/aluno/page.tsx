@@ -15,6 +15,7 @@ import { FileUploadCard, UploadedFile } from '@/components/ui/file-upload-card'
 import { ThemeToggle } from '@/components/ui/theme-toggle'
 import { Footer } from '@/components/Footer'
 import { useTheme } from 'next-themes'
+import { ArquivoImagem, ArquivoLink } from '@/components/Arquivo'
 
 interface Tema { id: string; titulo: string; descricao: string; prazo: string; created_at: string; tipo_redacao?: 'enem' | 'vestibular' | 'concurso' }
 interface TemaAnexo { id: string; tema_id: string; url: string; nome_arquivo?: string; tipo?: string }
@@ -494,13 +495,11 @@ export default function AlunoDashboard() {
                           <div className="mt-3 flex flex-wrap gap-2">
                             {anexosDoTema.map((anexo) => (
                               anexo.url.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
-                                <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer">
-                                  <img src={anexo.url} alt="Anexo do tema" className="h-20 w-20 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
-                                </a>
+                                <ArquivoImagem key={anexo.id} url={anexo.url} alt="Anexo do tema" className="h-20 w-20 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
                               ) : (
-                                <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                                <ArquivoLink key={anexo.id} url={anexo.url} className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                                   <FileText className="w-4 h-4" />Ver anexo
-                                </a>
+                                </ArquivoLink>
                               )
                             ))}
                           </div>
@@ -601,9 +600,9 @@ export default function AlunoDashboard() {
                       <h3 className="font-semibold text-black dark:text-white">{mat.titulo}</h3>
                       <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{mat.descricao}</p>
                       {mat.arquivo_url && (
-                        <a href={mat.arquivo_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                        <ArquivoLink url={mat.arquivo_url} className="inline-flex items-center gap-2 mt-3 text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                           📄 Acessar Material
-                        </a>
+                        </ArquivoLink>
                       )}
                     </div>
                   ))}
@@ -649,9 +648,9 @@ export default function AlunoDashboard() {
               <div className="mt-4 space-y-2">
                 <p className="text-sm font-semibold text-black dark:text-white">Documentos do professor</p>
                 {correcaoVisualizada.correcoes_anexos.map((anexo) => (
-                  <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                  <ArquivoLink key={anexo.id} url={anexo.url} className="flex items-center gap-2 p-3 bg-gray-50 dark:bg-zinc-800 rounded-lg text-sm text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                     📄 {anexo.nome_arquivo}
-                  </a>
+                  </ArquivoLink>
                 ))}
               </div>
             )}
@@ -671,13 +670,11 @@ export default function AlunoDashboard() {
               <div className="mb-4 flex flex-wrap gap-2">
                 {getAnexosPorTema(temaSelecionado.id).map((anexo) => (
                   anexo.url.match(/\.(jpg|jpeg|png|webp|gif)$/i) ? (
-                    <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer">
-                      <img src={anexo.url} alt="Anexo do tema" className="h-24 w-24 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
-                    </a>
+                    <ArquivoImagem key={anexo.id} url={anexo.url} alt="Anexo do tema" className="h-24 w-24 object-cover rounded-lg border border-gray-200 dark:border-zinc-800" />
                   ) : (
-                    <a key={anexo.id} href={anexo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
+                    <ArquivoLink key={anexo.id} url={anexo.url} className="flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-zinc-800 rounded-lg text-xs text-blue-700 dark:text-blue-400 font-semibold hover:underline">
                       <FileText className="w-4 h-4" />Ver anexo
-                    </a>
+                    </ArquivoLink>
                   )
                 ))}
               </div>
