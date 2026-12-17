@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { traduzirErro } from '@/lib/erros'
 import {
   Users, BookOpen, FileCheck, LayoutDashboard, TrendingUp,
   FileText, CheckCircle2, Calendar, Clock, ArrowUpRight,
@@ -257,7 +258,7 @@ export default function ProfessorDashboard() {
       setTemas(prev => prev.map(atualizarTemaSemAnexo))
       setTemaSelecionado((prev: any) => prev ? atualizarTemaSemAnexo(prev) : prev)
     } catch (err: any) {
-      alert(`Erro ao remover anexo: ${err.message}`)
+      alert(`Erro ao remover anexo: ${traduzirErro(err)}`)
     } finally {
       setRemovendoAnexoTema(null)
     }
@@ -325,14 +326,14 @@ export default function ProfessorDashboard() {
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`correcoes/${fileName}`, file)
           if (uploadError) {
             console.error('Erro ao enviar anexo da correção (storage):', uploadError)
-            falhasAnexo.push(`"${file.name}" — falha no envio: ${uploadError.message}`)
+            falhasAnexo.push(`"${file.name}" — falha no envio: ${traduzirErro(uploadError)}`)
             continue
           }
           const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`correcoes/${fileName}`)
           const { error: anexoError } = await supabase.from('correcoes_anexos').insert([{ correcao_id: correcaoCriada.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
           if (anexoError) {
             console.error('Erro ao salvar anexo da correção (correcoes_anexos):', anexoError)
-            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${anexoError.message}`)
+            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${traduzirErro(anexoError)}`)
           }
         }
         if (falhasAnexo.length > 0) {
@@ -366,7 +367,7 @@ export default function ProfessorDashboard() {
       setRedacaoSelecionada(null)
       setNotas(NOTAS_VAZIAS)
       setArquivosCorrecaoUpload([])
-    } catch (err: any) { setErroCorrecao(err.message) } finally { setCorrigindo(false) }
+    } catch (err: any) { setErroCorrecao(traduzirErro(err)) } finally { setCorrigindo(false) }
   }
 
   const handleAbrirEdicaoTema = () => {
@@ -405,10 +406,10 @@ export default function ProfessorDashboard() {
           const fileExt = file.name.split('.').pop()
           const fileName = `${temaSelecionado.id}-${Math.random()}.${fileExt}`
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`temas/${fileName}`, file)
-          if (uploadError) throw new Error(`Tema atualizado, mas falhou ao enviar o anexo "${file.name}": ${uploadError.message}`)
+          if (uploadError) throw new Error(`Tema atualizado, mas falhou ao enviar o anexo "${file.name}": ${traduzirErro(uploadError)}`)
           const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
           const { data: anexoCriado, error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaSelecionado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }]).select().single()
-          if (anexoError) throw new Error(`Tema atualizado, mas falhou ao salvar o anexo "${file.name}": ${anexoError.message}`)
+          if (anexoError) throw new Error(`Tema atualizado, mas falhou ao salvar o anexo "${file.name}": ${traduzirErro(anexoError)}`)
           if (anexoCriado) novosAnexos.push(anexoCriado)
         }
       }
@@ -419,7 +420,7 @@ export default function ProfessorDashboard() {
       setArquivosEdicaoTemaUpload([])
       setEditandoTema(false)
     } catch (err: any) {
-      setErroEdicaoTema(err.message)
+      setErroEdicaoTema(traduzirErro(err))
     } finally {
       setSalvandoEdicaoTema(false)
     }
@@ -437,7 +438,7 @@ export default function ProfessorDashboard() {
 
       const vinculacoes = alunosSelecionados.map(id => ({ tema_id: temaCriado.id, aluno_id: id }))
       const { error: vinculoError } = await supabase.from('temas_alunos').insert(vinculacoes)
-      if (vinculoError) throw new Error(`Tema criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
+      if (vinculoError) throw new Error(`Tema criado, mas falhou ao vincular os alunos selecionados: ${traduzirErro(vinculoError)}`)
 
       const anexosCriados: any[] = []
       if (arquivosTemaUpload.length > 0) {
@@ -447,12 +448,12 @@ export default function ProfessorDashboard() {
           const fileName = `${temaCriado.id}-${Math.random()}.${fileExt}`
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`temas/${fileName}`, file)
           if (uploadError) {
-            throw new Error(`Tema criado, mas falhou ao enviar o anexo "${file.name}": ${uploadError.message}`)
+            throw new Error(`Tema criado, mas falhou ao enviar o anexo "${file.name}": ${traduzirErro(uploadError)}`)
           }
           const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`temas/${fileName}`)
           const { data: anexoCriado, error: anexoError } = await supabase.from('temas_anexos').insert([{ tema_id: temaCriado.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }]).select().single()
           if (anexoError) {
-            throw new Error(`Tema criado, mas falhou ao salvar o anexo "${file.name}": ${anexoError.message}`)
+            throw new Error(`Tema criado, mas falhou ao salvar o anexo "${file.name}": ${traduzirErro(anexoError)}`)
           }
           if (anexoCriado) anexosCriados.push(anexoCriado)
         }
@@ -463,7 +464,7 @@ export default function ProfessorDashboard() {
       setAlunosSelecionados([])
       setArquivosTemaUpload([])
       setShowForm(false)
-    } catch (err: any) { setErroTema(err.message) } finally { setCriandoTema(false) }
+    } catch (err: any) { setErroTema(traduzirErro(err)) } finally { setCriandoTema(false) }
   }
 
   const handleAbrirEdicaoMaterial = () => {
@@ -504,7 +505,7 @@ export default function ProfessorDashboard() {
       setArquivosEdicaoMaterialUpload([])
       setEditandoMaterial(false)
     } catch (err: any) {
-      setErroEdicaoMaterial(err.message)
+      setErroEdicaoMaterial(traduzirErro(err))
     } finally {
       setSalvandoEdicaoMaterial(false)
     }
@@ -540,7 +541,7 @@ export default function ProfessorDashboard() {
 
       const vinculacoes = alunosMaterialSelecionados.map(id => ({ material_id: materialCriado.id, aluno_id: id }))
       const { error: vinculoError } = await supabase.from('materiais_alunos').insert(vinculacoes)
-      if (vinculoError) throw new Error(`Material criado, mas falhou ao vincular os alunos selecionados: ${vinculoError.message}`)
+      if (vinculoError) throw new Error(`Material criado, mas falhou ao vincular os alunos selecionados: ${traduzirErro(vinculoError)}`)
 
       setMateriais([{ ...materialCriado, materiais_alunos: alunosMaterialSelecionados.map(id => ({ aluno_id: id })) }, ...materiais])
       setNovoMaterial({ titulo: '', descricao: '' })
@@ -548,7 +549,7 @@ export default function ProfessorDashboard() {
       setArquivosMaterialUpload([])
       setShowMaterialForm(false)
     } catch (err: any) {
-      setErroMaterial(err.message)
+      setErroMaterial(traduzirErro(err))
     } finally {
       setCriandoMaterial(false)
     }
@@ -586,11 +587,9 @@ export default function ProfessorDashboard() {
       }
 
       if (result.error) {
-        const errorMsg = result.error.message || JSON.stringify(result.error)
-        const errorDetails = result.error.details || 'Nenhum detalhe'
-        const errorCode = result.error.code || 'Sem código'
-        
-        alert(`❌ Erro do Banco [${errorCode}]:\n${errorMsg}\n\nDetalhes: ${errorDetails}`)
+        console.error('Erro ao salvar pagamento:', result.error)
+        const errorMsg = traduzirErro(result.error)
+        alert(`❌ Erro ao salvar pagamento: ${errorMsg}`)
         throw new Error(errorMsg)
       }
 
@@ -631,11 +630,9 @@ export default function ProfessorDashboard() {
         .single()
 
       if (error) {
-        const errorMsg = error.message || JSON.stringify(error)
-        const errorDetails = error.details || 'Nenhum detalhe'
-        const errorCode = error.code || 'Sem código'
-        
-        alert(`❌ Erro ao Registrar Aula [${errorCode}]:\n${errorMsg}\n\nDetalhes: ${errorDetails}`)
+        console.error('Erro ao registrar aula:', error)
+        const errorMsg = traduzirErro(error)
+        alert(`❌ Erro ao registrar aula: ${errorMsg}`)
         throw new Error(errorMsg)
       }
 
@@ -648,14 +645,14 @@ export default function ProfessorDashboard() {
           const { error: uploadError } = await supabase.storage.from('redacoes').upload(`aulas/${fileName}`, file)
           if (uploadError) {
             console.error('Erro ao enviar anexo da aula (storage):', uploadError)
-            falhasAnexo.push(`"${file.name}" — falha no envio: ${uploadError.message}`)
+            falhasAnexo.push(`"${file.name}" — falha no envio: ${traduzirErro(uploadError)}`)
             continue
           }
           const { data: urlData } = supabase.storage.from('redacoes').getPublicUrl(`aulas/${fileName}`)
           const { error: anexoError } = await supabase.from('aulas_anexos').insert([{ aula_id: aulaCriada.id, url: urlData.publicUrl, nome_arquivo: file.name, tipo: file.type }])
           if (anexoError) {
             console.error('Erro ao salvar anexo da aula (aulas_anexos):', anexoError)
-            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${anexoError.message}`)
+            falhasAnexo.push(`"${file.name}" — falha ao vincular: ${traduzirErro(anexoError)}`)
           }
         }
         if (falhasAnexo.length > 0) {
@@ -698,7 +695,7 @@ export default function ProfessorDashboard() {
 
       setMateriais(prev => prev.filter((m) => m.id !== materialId))
     } catch (err: any) {
-      alert(`Erro ao excluir material: ${err.message}`)
+      alert(`Erro ao excluir material: ${traduzirErro(err)}`)
     }
   }
 
@@ -717,7 +714,7 @@ export default function ProfessorDashboard() {
 
       setAulas(prev => prev.filter(aula => aula.id !== aulaId))
     } catch (err: any) {
-      alert(`Erro ao apagar aula: ${err.message}`)
+      alert(`Erro ao apagar aula: ${traduzirErro(err)}`)
     }
   }
 
@@ -730,7 +727,7 @@ export default function ProfessorDashboard() {
       if (!usuarioAtualizado) throw new Error('Não foi possível confirmar a atualização (nenhuma linha retornada — verifique as permissões/RLS da tabela "users" no Supabase).')
       setAlunos(prev => prev.map(a => a.id === alunoId ? { ...a, modalidade } : a))
     } catch (err: any) {
-      alert(`Erro ao atualizar modalidade: ${err.message}`)
+      alert(`Erro ao atualizar modalidade: ${traduzirErro(err)}`)
     } finally {
       setSalvandoModalidade(null)
     }
@@ -756,7 +753,7 @@ export default function ProfessorDashboard() {
       setMensalidades(prev => prev.filter(m => m.aluno_id !== alunoId))
       setAulas(prev => prev.filter(a => a.aluno_id !== alunoId))
     } catch (err: any) {
-      alert(`Erro ao excluir aluno: ${err.message}`)
+      alert(`Erro ao excluir aluno: ${traduzirErro(err)}`)
     }
   }
 
@@ -788,7 +785,7 @@ export default function ProfessorDashboard() {
       setTodasRedacoes(prev => prev.filter(r => r.tema_id !== temaId))
       setRedacoesPendentes(prev => prev.filter(r => r.tema_id !== temaId))
     } catch (err: any) {
-      alert(`Erro ao excluir tema: ${err.message}`)
+      alert(`Erro ao excluir tema: ${traduzirErro(err)}`)
     }
   }
 
@@ -819,7 +816,7 @@ export default function ProfessorDashboard() {
       setNovosAlunosParaTema([])
       setShowGerenciarAlunos(false)
     } catch (err: any) {
-      setErroGerenciarAlunos(err.message)
+      setErroGerenciarAlunos(traduzirErro(err))
     } finally {
       setAdicionandoAlunosTema(false)
     }
@@ -840,7 +837,7 @@ export default function ProfessorDashboard() {
       setTemas(prev => prev.map(atualizarTemaSemAluno))
       setTemaSelecionado((prev: any) => prev ? atualizarTemaSemAluno(prev) : prev)
     } catch (err: any) {
-      alert(`Erro ao remover aluno: ${err.message}`)
+      alert(`Erro ao remover aluno: ${traduzirErro(err)}`)
     } finally {
       setRemovendoAlunoVinculo(null)
     }
@@ -873,7 +870,7 @@ export default function ProfessorDashboard() {
       setNovosAlunosParaMaterial([])
       setShowGerenciarAlunosMaterial(false)
     } catch (err: any) {
-      setErroGerenciarAlunosMaterial(err.message)
+      setErroGerenciarAlunosMaterial(traduzirErro(err))
     } finally {
       setAdicionandoAlunosMaterial(false)
     }
@@ -894,7 +891,7 @@ export default function ProfessorDashboard() {
       setMateriais(prev => prev.map(atualizarMaterialSemAluno))
       setMaterialSelecionado((prev: any) => prev ? atualizarMaterialSemAluno(prev) : prev)
     } catch (err: any) {
-      alert(`Erro ao remover aluno: ${err.message}`)
+      alert(`Erro ao remover aluno: ${traduzirErro(err)}`)
     } finally {
       setRemovendoAlunoVinculo(null)
     }
@@ -907,7 +904,7 @@ export default function ProfessorDashboard() {
       if (error) throw error
       setRedacoesPendentes(prev => prev.filter(r => r.id !== redacaoId))
     } catch (err: any) {
-      alert(`Erro ao excluir registro: ${err.message}`)
+      alert(`Erro ao excluir registro: ${traduzirErro(err)}`)
     }
   }
 
@@ -918,7 +915,7 @@ export default function ProfessorDashboard() {
       if (error) throw error
       setMensalidades(prev => prev.filter(m => m.id !== mensalidadeId))
     } catch (err: any) {
-      alert(`Erro ao excluir pagamento: ${err.message}`)
+      alert(`Erro ao excluir pagamento: ${traduzirErro(err)}`)
     }
   }
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { HandWrittenTitle } from '@/components/HandWrittenTitle'
 import { supabase } from '@/lib/supabase'
+import { traduzirErro } from '@/lib/erros'
 import Link from 'next/link'
 import { Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react'
 
@@ -34,26 +35,28 @@ export default function Login() {
     setError('')
     setLoading(true)
 
-   try {
-      console.log('1. Iniciando login...')
+    try {
       const { data, error: authError } = await supabase.auth.signInWithPassword({
         email: credentials.email,
         password: credentials.password,
       })
-      console.log('2. Resposta recebida:', { data, authError })
 
       if (authError) throw authError
-      if (!data.user) throw new Error('Erro ao fazer login')
+      if (!data.user) throw new Error('Não foi possível fazer login. Tente novamente.')
 
-      console.log('3. Buscando role na tabela users...')
       const { data: userData, error: userError } = await supabase
         .from('users')
         .select('role')
         .eq('id', data.user.id)
         .single()
-      console.log('4. Resultado da busca:', { userData, userError })
 
-      if (userError) throw userError
+      if (userError) {
+        throw new Error(
+          userError.code === 'PGRST116'
+            ? 'Sua conta foi encontrada, mas o perfil não está configurado. Fale com o professor.'
+            : traduzirErro(userError)
+        )
+      }
 
       if (userData.role === 'professor') {
         router.push('/professor')
@@ -61,7 +64,8 @@ export default function Login() {
         router.push('/aluno')
       }
     } catch (err: any) {
-      setError(err.message)
+      console.error('Erro no login:', err)
+      setError(traduzirErro(err, 'Não foi possível fazer login. Tente novamente.'))
     } finally {
       setLoading(false)
     }
@@ -110,9 +114,14 @@ export default function Login() {
 
               {/* Senha */}
               <div>
-                <label className="block text-sm font-medium text-black mb-2">
-                  Senha
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-black">
+                    Senha
+                  </label>
+                  <Link href="/esqueci-senha" className="text-sm text-gray-600 hover:text-black hover:underline">
+                    Esqueci minha senha
+                  </Link>
+                </div>
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                   <input

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { traduzirErro } from '@/lib/erros'
 import {
   FileText, Send, Upload, Type, TrendingUp, Home, BookOpen,
   BarChart3, Calendar, Target, Flame, ChevronDown, CreditCard, AlertTriangle,
@@ -224,7 +225,7 @@ export default function AlunoDashboard() {
       setRedacoes([...redacoes, data])
       resetForm()
     } catch (err: any) {
-      setErro(err.message)
+      setErro(traduzirErro(err))
     } finally {
       setEnviando(false)
     }
