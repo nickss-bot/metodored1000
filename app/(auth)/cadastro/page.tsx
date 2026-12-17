@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { HandWrittenTitle } from '@/components/HandWrittenTitle'
 import { supabase } from '@/lib/supabase'
+import { traduzirErro } from '@/lib/erros'
 import Link from 'next/link'
 import { Mail, Lock, User, Eye, EyeOff, ArrowRight } from 'lucide-react'
 
@@ -17,25 +18,10 @@ function traduzirErroCadastro(err: any): string {
   if (status && [502, 503, 504].includes(status)) {
     return 'O servidor demorou para responder ao criar a conta (provavelmente no envio do e-mail de confirmação). Verifique sua caixa de entrada ou tente novamente em alguns minutos.'
   }
-  if (/already registered|already exists/i.test(msg)) {
-    return 'Este e-mail já está cadastrado.'
-  }
-  if (/rate limit/i.test(msg) || status === 429) {
-    return 'Muitas tentativas de cadastro. Aguarde alguns minutos e tente novamente.'
-  }
-  if (/error sending confirmation email/i.test(msg)) {
-    return 'Não foi possível enviar o e-mail de confirmação. Tente novamente mais tarde.'
-  }
-  if (/database error saving new user/i.test(msg)) {
-    return 'Erro ao salvar o usuário no banco de dados. Tente novamente mais tarde.'
-  }
-  if (/password should be at least/i.test(msg)) {
-    return 'A senha deve ter no mínimo 6 caracteres.'
-  }
   if (!msg || msg === '{}') {
     return `Erro inesperado ao criar a conta${status ? ` (código ${status})` : ''}. Tente novamente.`
   }
-  return msg
+  return traduzirErro(err, 'Erro inesperado ao criar a conta. Tente novamente.')
 }
 
 export default function Cadastro() {
@@ -69,7 +55,7 @@ export default function Cadastro() {
     setLoading(true)
 
     if (formData.password !== formData.confirmPassword) {
-      setError('Senhas não conferem')
+      setError('As senhas não conferem.')
       setLoading(false)
       return
     }
@@ -86,7 +72,7 @@ export default function Cadastro() {
       })
 
       if (authError) throw authError
-      if (!authData.user) throw new Error('Erro ao criar usuário')
+      if (!authData.user) throw new Error('Não foi possível criar o usuário. Tente novamente.')
 
       alert('Cadastro realizado com sucesso! Verifique seu e-mail.')
       router.push('/login')
